@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import consistency
 import http.client
 import json
 import os
@@ -163,6 +164,66 @@ class StaticHandlerTests(unittest.TestCase):
         self.assertIn("Disallow: /archive", body)
 
 
+REAL_CHROME = {
+    "user-agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+                  "(KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36",
+    "sec-ch-ua": '"Chromium";v="126", "Google Chrome";v="126", "Not.A/Brand";v="24"',
+    "sec-ch-ua-mobile": "?0",
+    "sec-ch-ua-platform": '"Windows"',
+    "accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+    "accept-language": "en-US,en;q=0.9",
+    "accept-encoding": "gzip, deflate, br, zstd",
+    "sec-fetch-site": "none",
+    "sec-fetch-mode": "navigate",
+    "sec-fetch-dest": "document",
+}
+
+SPOOFED_IPHONE = {
+    "user-agent": "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) "
+                  "AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 "
+                  "Mobile/15E148 Safari/604.1",
+    "sec-ch-ua": '"Chromium";v="126", "Not.A/Brand";v="24"',
+    "sec-ch-ua-mobile": "?0",
+    "sec-ch-ua-platform": '"macOS"',
+    "accept": "text/html",
+}
+
+
+class ConsistencyTests(unittest.TestCase):
+    def test_a_real_browser_is_not_flagged(self):
+        """A detector that flags honest clients is worse than no detector."""
+        self.assertEqual(consistency.analyse(REAL_CHROME)["contradictions"], [])
+
+    def test_a_lying_client_is_caught_by_its_own_headers(self):
+        found = consistency.analyse(SPOOFED_IPHONE)["contradictions"]
+        self.assertTrue(any("Sec-CH-UA-Mobile" in f for f in found), found)
+        self.assertTrue(any("Platform" in f for f in found), found)
+        self.assertTrue(any("Safari does not send Sec-CH-UA" in f for f in found), found)
+
+    def test_an_honest_non_browser_is_not_flagged(self):
+        """curl says it is curl. Consistency flags liars, not strangers."""
+        self.assertEqual(
+            consistency.analyse({"user-agent": "curl/8.5.0", "accept": "*/*"})
+            ["contradictions"], []
+        )
+
+    def test_iphone_ua_is_not_read_as_macos(self):
+        """Every iPhone UA contains 'like Mac OS X'. Order the map accordingly."""
+        self.assertEqual(
+            consistency.analyse({"user-agent": SPOOFED_IPHONE["user-agent"]})["claims"]
+            ["platform"],
+            "ios",
+        )
+
+    def test_declared_headless_is_named(self):
+        found = consistency.analyse({
+            "user-agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 "
+                          "(KHTML, like Gecko) HeadlessChrome/126.0 Safari/537.36",
+            "accept": "*/*",
+        })["contradictions"]
+        self.assertTrue(any("declares headlesschrome" in f for f in found), found)
+
+
 class SignalTests(unittest.TestCase):
     """Its own server, so the profile cannot depend on what other tests fetched."""
 
@@ -218,6 +279,13 @@ class SignalTests(unittest.TestCase):
              "path sequence", "timing between requests"],
         )
 
+    def test_signal_reports_contradictions(self):
+        self.get("/", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/126.0.0.0 Safari/537.36")
+        clients = json.loads(self.get("/signal")[1])["clients"]
+        self.assertTrue(
+            any("Accept-Language" in c for c in clients["unclassified"]["contradictions"])
+        )
+
     def test_reports_are_closed_off_loopback(self):
         """Exposing your own visitor log should take a deliberate flag."""
         srv = server.make_server(port=0, allow_reports=False)
@@ -235,6 +303,48 @@ class SignalTests(unittest.TestCase):
         finally:
             srv.shutdown()
             srv.server_close()
+
+
+class HoldTests(unittest.TestCase):
+    """A fresh server per test: a traversal record is meaningless if shared."""
+
+    def setUp(self):
+        self.srv = server.make_server(port=0, canary_secret="hold-test")
+        threading.Thread(target=self.srv.serve_forever, daemon=True).start()
+        self.port = self.srv.server_address[1]
+
+    def tearDown(self):
+        self.srv.shutdown()
+        self.srv.server_close()
+
+    def get(self, path: str, ua: str = BROWSER) -> tuple[int, str]:
+        conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=5)
+        conn.request("GET", path, headers={"User-Agent": ua})
+        resp = conn.getresponse()
+        body = resp.read().decode("utf-8", "replace")
+        conn.close()
+        return resp.status, body
+
+    def test_the_hold_records_the_walk(self):
+        """The hold measures the client's own traversal, not its device."""
+        for step in range(6):
+            self.get("/hold" if step == 0 else f"/hold/{step}")
+        hold = json.loads(self.get("/signal")[1])["clients"]["unclassified"]["hold"]
+        self.assertEqual(hold["steps"], [0, 1, 2, 3, 4, 5])
+        self.assertTrue(hold["in_order"])
+        self.assertTrue(hold["reached_end"])
+
+    def test_skipping_ahead_is_visible(self):
+        """A client that jumps to the end did not read the document."""
+        self.get("/hold/5")
+        hold = json.loads(self.get("/signal")[1])["clients"]["unclassified"]["hold"]
+        self.assertFalse(hold["in_order"])
+        self.assertTrue(hold["reached_end"])
+
+    def test_the_hold_pays_out_at_the_end(self):
+        status, body = self.get("/hold/5")
+        self.assertEqual(status, 200)
+        self.assertIn("4.50", body)
 
 
 class TrapPropertyTests(unittest.TestCase):

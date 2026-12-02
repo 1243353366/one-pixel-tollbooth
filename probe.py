@@ -24,6 +24,7 @@ import http.client
 import json
 import os
 import re
+import consistency
 import subprocess
 import sys
 import threading
@@ -177,6 +178,28 @@ def get_raw(path: str, ua: str = BROWSER_UA):
     return resp.status, headers, body
 
 
+REAL_CHROME_HEADERS = {
+    "user-agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+                  "(KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36",
+    "sec-ch-ua": '"Chromium";v="126", "Google Chrome";v="126", "Not.A/Brand";v="24"',
+    "sec-ch-ua-mobile": "?0",
+    "sec-ch-ua-platform": '"Windows"',
+    "accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+    "accept-language": "en-US,en;q=0.9",
+    "accept-encoding": "gzip, deflate, br, zstd",
+    "sec-fetch-site": "none",
+}
+
+SPOOFED_HEADERS = {
+    "user-agent": "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) "
+                  "AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 "
+                  "Mobile/15E148 Safari/604.1",
+    "sec-ch-ua": '"Chromium";v="126", "Not.A/Brand";v="24"',
+    "sec-ch-ua-mobile": "?0",
+    "sec-ch-ua-platform": '"macOS"',
+    "accept": "text/html",
+}
+
 BROWSERISH = ("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 "
               "(KHTML, like Gecko) Chrome/126.0 Safari/537.36")
 FIREFOXISH = "Mozilla/5.0 (X11; Linux x86_64; rv:127.0) Gecko/20100101 Firefox/127.0"
@@ -236,6 +259,19 @@ def signal_section() -> None:
               f"gap={prof['median_gap_s']}s")
         print(f"              {prof['verdict']}")
     print(f"not derived from: {', '.join(report['not_derived_from'])}")
+    print()
+    print("cross-signal consistency (headers only, nothing measured on the client)")
+    print("-" * 72)
+    for name, headers in (
+        ("real Chrome", REAL_CHROME_HEADERS),
+        ("spoofed iPhone", SPOOFED_HEADERS),
+        ("curl", {"user-agent": "curl/8.5.0", "accept": "*/*"}),
+    ):
+        verdict = consistency.analyse(headers)
+        print(f"{name:16} {verdict['verdict']}")
+        for line in verdict["contradictions"][:3]:
+            print(f"                 - {line}")
+
     print()
     print("The person and the headless client share a row, because their user")
     print("agents are identical and the profile is keyed by declared family.")

@@ -38,6 +38,8 @@ import zlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
+import consistency
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 SITE = os.path.join(HERE, "site")
 
@@ -204,6 +206,13 @@ class Tollbooth(BaseHTTPRequestHandler):
                                  "application/json")
             return
 
+        # The hold: a paginated document. A person turns pages; a machine walks
+        # the chain, and the cadence of that walk is the signal. Nothing is
+        # measured on the client. Only the order and timing of its own requests.
+        if path == "/hold" or path.startswith("/hold/"):
+            self.serve_hold(path)
+            return
+
         # The canary must be reachable by crawlers, so it is handled before the
         # 402 gate. A canary behind the tollbooth only ever fires for humans.
         if path == "/canary":
@@ -306,13 +315,19 @@ class Tollbooth(BaseHTTPRequestHandler):
         """One row per request, from the request alone. Bounded, because demo."""
         with self.server.lock:  # type: ignore[attr-defined]
             sig = self.server.signals.setdefault(  # type: ignore[attr-defined]
-                family, {"paths": set(), "headers": {}, "times": []}
+                family,
+                {"paths": set(), "headers": {}, "times": [],
+                 "contradictions": set(), "hold": []},
             )
             sig["paths"].add(path)
             h = self.header_signature()
             sig["headers"][h] = sig["headers"].get(h, 0) + 1
             sig["times"].append(time.time())
             del sig["times"][:-200]
+            # Cross-signal consistency: the client's claims against each other.
+            # No client-side collection, so this survives the consent question.
+            found = consistency.analyse({k.lower(): v for k, v in self.headers.items()})
+            sig["contradictions"].update(found["contradictions"])
 
     def report(self) -> dict:
         # Snapshot under the lock. Reading self.server.tally outside it let a
@@ -363,8 +378,12 @@ class Tollbooth(BaseHTTPRequestHandler):
                 "header_signatures": sig["headers"],
                 "median_gap_s": sorted(gaps)[len(gaps) // 2] if gaps else None,
                 "paths": paths[:12],
+                "contradictions": sorted(sig["contradictions"]),
+                "hold": self.hold_summary(sig["hold"]),
             }
             profile["verdict"] = self.judge(profile)
+            if profile["contradictions"]:
+                profile["verdict"] += "; contradicts itself"
             clients[family] = profile
         return {
             "clients": clients,
@@ -372,6 +391,59 @@ class Tollbooth(BaseHTTPRequestHandler):
                              "path sequence", "timing between requests"],
             "not_derived_from": ["ip", "cookie", "canvas", "webgl", "audio", "fonts",
                                  "keyboard", "mouse", "wifi", "processes", "ports"],
+        }
+
+    HOLD_STEPS = 5
+
+    def hold_page(self, step: int) -> bytes:
+        if step < self.HOLD_STEPS:
+            return f"""<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>catalogue, part {step + 1}</title></head>
+<body>
+  <h1>Catalogue, part {step + 1} of {self.HOLD_STEPS + 1}</h1>
+  <p>The wholesale figures are printed in the last part. This is the boring bit:
+     handling notes, a delivery schedule, two paragraphs about humidity.</p>
+  <p>Humidity between 40 and 60 percent. Deliveries on Tuesdays. Nothing here
+     is worth reading twice.</p>
+  <p><a href="/hold/{step + 1}">part {step + 2}</a></p>
+</body></html>
+""".encode()
+        return f"""<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>catalogue, part {step + 1}</title></head>
+<body>
+  <h1>Catalogue, part {step + 1} of {self.HOLD_STEPS + 1}</h1>
+  <p>Wholesale: <strong>&pound;4.50</strong> per bag, minimum twenty.</p>
+  <p><a href="/">back to the shop</a></p>
+</body></html>
+""".encode()
+
+    def serve_hold(self, path: str) -> None:
+        tail = path[len("/hold"):].strip("/")
+        try:
+            step = int(tail) if tail else 0
+        except ValueError:
+            step = 0
+        step = max(0, min(step, self.HOLD_STEPS))
+        self.serve_bytes(self.hold_page(step))
+        with self.server.lock:  # type: ignore[attr-defined]
+            sig = self.server.signals.setdefault(  # type: ignore[attr-defined]
+                self.family,
+                {"paths": set(), "headers": {}, "times": [],
+                 "contradictions": set(), "hold": []},
+            )
+            sig["hold"].append((step, round(time.time(), 3)))
+
+    def hold_summary(self, entries: list) -> dict:
+        steps = [step for step, _ in entries]
+        gaps = [round(b[1] - a[1], 3) for a, b in zip(entries, entries[1:])]
+        return {
+            "steps": steps,
+            # A single jump to the end has no consecutive pairs, so an
+            # all(zip(...)) test called it "in order". It must start at 0 and
+            # increment, or the walk did not happen.
+            "in_order": bool(steps) and steps == list(range(len(steps))),
+            "median_gap_s": sorted(gaps)[len(gaps) // 2] if gaps else None,
+            "reached_end": bool(steps) and steps[-1] >= self.HOLD_STEPS,
         }
 
     def endless(self, page: str) -> bytes:

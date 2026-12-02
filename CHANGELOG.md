@@ -1,5 +1,43 @@
 # Changelog
 
+## 0.4.0 - 2026-12-02
+
+**docs/signal-map.md**, **consistency.py**, and **/hold**.
+
+The signal map takes the full fingerprinting list, roughly 75 entries, and sorts
+every one by where it actually comes from: 22 arrive in the request you already
+receive, 45 need JavaScript on your page, 4 are not reliably obtainable at all.
+Each row says how it is obtained, whether it is spoofable, and what it is worth
+for bot detection.
+
+`consistency.py` is the constructive half: twelve checks that compare the
+client's own claims against each other, headers only, nothing measured on the
+client. A real Chrome produces no findings. curl produces no findings, because
+curl never claims to be a browser. A spoofed iPhone produces three, and one of
+them is that Safari does not send client hints at all.
+
+`/hold` is the other idea made honest: a paginated document whose traversal is
+recorded, so order and cadence become the signal. A client that jumps to the last
+page is visible, and so is a walk at machine speed. No device data is touched.
+
+Findings from the pre-push review, fixed in the same pass:
+
+- **`hold_summary` was a staticmethod that referenced `self.HOLD_STEPS`.** The
+  report raised `NameError`, the handler died, and the client got a closed
+  connection with no response at all. A `500` would have been kinder.
+- **`in_order` was `all(zip(...))`, which is `True` for a single entry.** A client
+  that jumped straight to the last page was recorded as having walked the whole
+  chain in order. Now the steps must equal `range(len(steps))`.
+- **Every iPhone user agent was classified as macOS**, because the mobile
+  platforms were tested after the desktop one and every iPhone UA contains "like
+  Mac OS X". The map is ordered mobile-first, with a test.
+- **Two tests read state shared with other tests**, so the hold assertions
+  depended on execution order. `HoldTests` now gets a fresh server per test.
+
+Deliberately not built: the 45 JavaScript signals, including canvas, WebGL,
+audio, fonts, storage enumeration, and the six behavioural ones that need event
+listeners. The map gives the reason per row.
+
 ## 0.3.0 - 2026-12-02
 
 **`/signal`**, and [docs/the-line.md](docs/the-line.md).

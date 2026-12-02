@@ -71,18 +71,27 @@ the canary
 links a person can click:    3
 links in the raw HTML:       5
 planted where nobody looks:  ['/canary?from=index-honeypot', '/canary?from=index-offcanvas']
-  /canary?from=index-honeypot -> 302 -> /c/index-honeypot.openai.1796232854.b4d2bccd -> 200
-  /canary?from=index-offcanvas -> 302 -> /c/index-offcanvas.openai.1796232854.99138af -> 200
+  /canary?from=index-honeypot -> 302 -> /c/index-honeypot.openai.1796233007.0a9ba665 -> 200
+  /canary?from=index-offcanvas -> 302 -> /c/index-offcanvas.openai.1796233007.332e5ee -> 200
 report: hits=2 forged=0 by_family={'openai': 2}
 traversal: ['openai->index-honeypot@0.0s', 'openai->index-offcanvas@0.0s']
 
 the signal report (request only, nothing taken from the client)
 ------------------------------------------------------------------------
 unclassified  images=True  robots=False canary=True  gap=0.001s
-              rendered assets and followed a link no person can see
+              rendered assets and followed a link no person can see; contradicts itself
 openai        images=False robots=True  canary=False gap=Nones
               text only: parsed the HTML and never rendered it
 not derived from: ip, cookie, canvas, webgl, audio, fonts, keyboard, mouse, wifi, processes, ports
+
+cross-signal consistency (headers only, nothing measured on the client)
+------------------------------------------------------------------------
+real Chrome      internally consistent
+spoofed iPhone   contradicts itself
+                 - UA claims a mobile device, Sec-CH-UA-Mobile says ?0
+                 - UA claims ios, Sec-CH-UA-Platform says macos
+                 - claims Safari, but Safari does not send Sec-CH-UA
+curl             internally consistent
 
 The person and the headless client share a row, because their user
 agents are identical and the profile is keyed by declared family.
@@ -215,6 +224,54 @@ something is the tarpit. So the honest pairing is trap-to-hold, canary-to-watch,
 and the trap is the risky half. If the goal is genuinely lower risk, drop the
 trap and accept that a canary only fires for clients that follow hidden links,
 which is a small and shrinking population.
+
+## The signal map
+
+The full list of browser fingerprinting signals, sorted by where each one
+actually comes from: [docs/signal-map.md](docs/signal-map.md). Of roughly 75
+signals, **22 arrive in the request you already receive, 45 need JavaScript on
+your page, and 4 are not reliably obtainable at all.**
+
+The 45 are the half everyone writes about. The 22 are the half that catches
+scrapers, because they are the client's own claims, and a client cannot stop
+contradicting itself without becoming, functionally, a browser.
+
+`consistency.py` implements twelve of those checks and `/signal` reports them:
+
+```
+real Chrome      internally consistent
+spoofed iPhone   contradicts itself
+                 - UA claims a mobile device, Sec-CH-UA-Mobile says ?0
+                 - UA claims ios, Sec-CH-UA-Platform says macos
+                 - claims Safari, but Safari does not send Sec-CH-UA
+curl             internally consistent
+```
+
+That last line matters as much as the second. Consistency finds liars, not
+strangers, so an honest non-browser is never punished for being honest. If the
+job is to reject everything that is not a browser, that is the UA gate and it is
+already there. This is for the client that claims to be one.
+
+## Holding them there
+
+The other half of the idea: hold the client long enough to learn something. You
+cannot hold it long enough to collect its device, but you can hold it across
+requests, which is where the useful behavioural signal already lives.
+
+`/hold` is a paginated document, five parts and a price at the end. A person
+turns pages. A machine walks the chain, and the walk is recorded: which steps, in
+what order, how fast.
+
+```
+"hold": { "steps": [0,1,2,3,4,5], "in_order": true, "median_gap_s": 0.002, "reached_end": true }
+```
+
+Jumping straight to the last page is visible (`in_order: false`), and so is a
+walk at metronome speed. Nothing is measured on the client. Only the order and
+timing of its own requests, which is the same data your access log already holds.
+
+One caveat in the demo itself: gating content behind a chain of pages costs your
+readers. Only paginate the bait.
 
 ## Recon, and where the line is
 

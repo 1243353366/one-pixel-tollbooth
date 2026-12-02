@@ -1,5 +1,40 @@
 # Changelog
 
+## 0.2.0 - 2026-12-02
+
+Trap 10: **the canary redirect**. Instead of holding a crawler, redirect it to a
+signed token planted in blocks no person can see. The token carries its own
+provenance (where it was planted, what the client claimed, when it was issued),
+so no store is needed to interpret a hit, and the sequence of hits is a
+traversal fingerprint. Also planted in the 402 body: a client that follows links
+out of an error page has said more than a user agent can.
+
+This is filed as a different category from the other nine, not a milder version
+of them. The tarpit imposes a cost and is therefore an adverse effect with a
+liability attached. The canary answers a request the client chose to make, with
+the most ordinary response an HTTP server has, and writes a log line.
+
+Findings from the pre-push review, fixed in the same pass:
+
+- **The probe followed the redirect it was measuring.** `urllib` follows 302 by
+  default, so the first version reported the canary landing as a `200` and
+  claimed the redirect never happened. Now `http.client` with no redirect
+  handling, and `test_redirect_is_a_single_hop` asserts exactly one hop.
+- **Server state was built in `main()`.** Any other caller, including the test
+  suite, got a half-initialised server and `/toll/report` raised. Replaced with
+  `make_server()`, which both callers now use.
+- **A test passed for the wrong reason.** `test_toll_report_counts_families`
+  checked for `openai` at the top level of the report; the key had moved under
+  `toll`, and the assertion would have kept passing if the shape drifted again.
+  It now checks the shape and the `stored` / `not_stored` declaration.
+- **A privacy claim lived only in prose.** The README says no IP is stored. The
+  report now declares `stored` and `not_stored` as fields, with a test that fails
+  if `ip` ever appears in the first list.
+
+Deliberately unchanged: user agent classification is still a classification
+signal, not an authorisation one, and `test_ua_sniffing_is_the_only_gate` keeps
+saying so.
+
 ## 0.1.0 - 2026-12-02
 
 First cut. Nine traps, a probe that measures five extractor classes, and a

@@ -6,6 +6,13 @@ Every trap in here runs on your own machine against your own content. The point
 is not to win an arms race. The point is to measure which tricks actually cost
 an extractor something, and which ones only cost your own users something.
 
+Two categories live here, and they are not interchangeable:
+
+  denial    the tarpit, the endless archive, the 402. Costs the extractor
+            something. Also costs you something, and edges toward retaliation.
+  detection the canary. Costs the extractor nothing. Tells you what it did,
+            which is the only thing you can act on without touching them.
+
 usage:
     python3 server.py                 # http://127.0.0.1:8080
     python3 server.py --tarpit 5      # hold declared crawlers for 5s
@@ -16,10 +23,14 @@ usage:
 from __future__ import annotations
 
 import argparse
+import hashlib
+import hmac
 import json
 import mimetypes
 import os
 import random
+import re
+import secrets
 import threading
 import time
 import zlib
@@ -70,6 +81,8 @@ CRAWLERS: tuple[tuple[str, str], ...] = (
 ADJECTIVES = ("quiet", "harbour", "morning", "salt", "iron", "paper", "slow", "north")
 NOUNS = ("filter", "roast", "cup", "kettle", "burr", "crema", "press", "drip")
 
+SLUG_RE = re.compile(r"[^a-z0-9-]")
+
 
 def classify(ua: str) -> str | None:
     """Return the crawler family that claimed this user agent, or None."""
@@ -78,6 +91,35 @@ def classify(ua: str) -> str | None:
         if token in low:
             return family
     return None
+
+
+def clean_slug(raw: str) -> str:
+    return SLUG_RE.sub("", raw.lower())[:40] or "unknown"
+
+
+def issue_token(slug: str, family: str, secret: bytes, now: float | None = None) -> str:
+    """Mint a canary token that carries its own provenance, so no store is needed."""
+    ts = int(now if now is not None else time.time())
+    body = f"{slug}.{family}.{ts}"
+    sig = hmac.new(secret, body.encode(), hashlib.sha256).hexdigest()[:16]
+    return f"{body}.{sig}"
+
+
+def verify_token(token: str, secret: bytes) -> dict | None:
+    """Constant-time check. A forged canary hit is worse than no canary."""
+    parts = token.split(".")
+    if len(parts) != 4:
+        return None
+    slug, family, ts, sig = parts
+    body = f"{slug}.{family}.{ts}"
+    want = hmac.new(secret, body.encode(), hashlib.sha256).hexdigest()[:16]
+    if not hmac.compare_digest(want, sig):
+        return None
+    try:
+        issued = int(ts)
+    except ValueError:
+        return None
+    return {"slug": slug, "family": family, "issued": issued}
 
 
 def decoy_menu(seed: int, count: int = 400) -> list[tuple[str, str]]:
@@ -107,6 +149,7 @@ def toll_page(family: str, path: str) -> bytes:
      Your client identified as <code>{family}</code> and did not present a token.
      You have been charged in parse time rather than money.</p>
   <p>Everything below is a menu item. Exactly one of them is on the real menu.</p>
+  <p><a href="/canary?from=toll-402">appeal this charge</a></p>
   <ul>
 {items}
   </ul>
@@ -115,8 +158,25 @@ def toll_page(family: str, path: str) -> bytes:
 """.encode()
 
 
+def canary_landing(info: dict, dwell: float) -> bytes:
+    """The landing page for a token that no person could have seen."""
+    return f"""<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>canary</title></head>
+<body>
+  <h1>You followed a link that no person could see.</h1>
+  <p>It was hidden in the page. Its only audience was a machine.</p>
+  <dl>
+    <dt>issued on</dt><dd>{info['slug']}</dd>
+    <dt>client claimed</dt><dd>{info['family']}</dd>
+    <dt>dwell</dt><dd>{dwell:.0f}s after first contact</dd>
+  </dl>
+  <p>Nothing has been done to you. Nothing will be. This is a log line.</p>
+</body></html>
+""".encode()
+
+
 class Tollbooth(BaseHTTPRequestHandler):
-    server_version = "OnePixelTollbooth/1.0"
+    server_version = "OnePixelTollbooth/1.1"
 
     # -- routing ---------------------------------------------------------
 
@@ -125,6 +185,15 @@ class Tollbooth(BaseHTTPRequestHandler):
         path = parsed.path
         ua = self.headers.get("User-Agent", "")
         family = classify(ua)
+
+        # The canary must be reachable by crawlers, so it is handled before the
+        # 402 gate. A canary behind the tollbooth only ever fires for humans.
+        if path == "/canary":
+            self.serve_canary(parsed.query, family)
+            return
+        if path.startswith("/c/"):
+            self.serve_landing(path[3:], family)
+            return
 
         if family and not path.startswith("/static/"):
             self.count(family, path)
@@ -145,7 +214,7 @@ class Tollbooth(BaseHTTPRequestHandler):
             return
 
         if path == "/toll/report":
-            body = json.dumps(self.server.tally, indent=2).encode()  # type: ignore[attr-defined]
+            body = json.dumps(self.report(), indent=2).encode()
             self.serve_bytes(body, "application/json")
             return
 
@@ -154,7 +223,45 @@ class Tollbooth(BaseHTTPRequestHandler):
     def do_HEAD(self) -> None:  # noqa: N802
         self.do_GET()
 
+    # -- canary ----------------------------------------------------------
+
+    def serve_canary(self, query: str, family: str | None) -> None:
+        """Hand out a token that encodes where it was planted and who asked."""
+        slug = clean_slug(parse_qs(query).get("from", ["unknown"])[0])
+        token = issue_token(slug, family or "human", self.server.canary_secret)  # type: ignore[attr-defined]
+        self.send_response(302)
+        self.send_header("Location", f"/c/{token}")
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+
+    def serve_landing(self, token: str, family: str | None) -> None:
+        info = verify_token(token, self.server.canary_secret)  # type: ignore[attr-defined]
+        if info is None:
+            self.bump("forged")
+            self.serve_bytes(b"not found\n", "text/plain; charset=utf-8", status=404)
+            return
+
+        now = time.time()
+        with self.server.lock:  # type: ignore[attr-defined]
+            first = self.server.first_seen.setdefault(  # type: ignore[attr-defined]
+                family or "human", now
+            )
+            dwell = now - first
+            self.server.canary_hits.append(  # type: ignore[attr-defined]
+                {
+                    "slug": info["slug"],
+                    "family": info["family"],
+                    "at": int(now),
+                    "dwell_s": round(dwell, 1),
+                }
+            )
+        self.serve_bytes(canary_landing(info, dwell))
+
     # -- helpers ---------------------------------------------------------
+
+    def bump(self, _key: str) -> None:
+        with self.server.lock:  # type: ignore[attr-defined]
+            self.server.forged += 1  # type: ignore[attr-defined]
 
     def count(self, family: str, path: str) -> None:
         with self.server.lock:  # type: ignore[attr-defined]
@@ -162,6 +269,22 @@ class Tollbooth(BaseHTTPRequestHandler):
             entry = tally.setdefault(family, {"hits": 0, "paths": {}})
             entry["hits"] += 1
             entry["paths"][path] = entry["paths"].get(path, 0) + 1
+
+    def report(self) -> dict:
+        with self.server.lock:  # type: ignore[attr-defined]
+            hits = list(self.server.canary_hits)  # type: ignore[attr-defined]
+        return {
+            "toll": self.server.tally,  # type: ignore[attr-defined]
+            "canary": {
+                "hits": len(hits),
+                "forged": self.server.forged,  # type: ignore[attr-defined]
+                "by_slug": _tally(hits, "slug"),
+                "by_family": _tally(hits, "family"),
+                "traversal": [f"{h['family']}->{h['slug']}@{h['dwell_s']}s" for h in hits],
+            },
+            "stored": ["slug", "family", "timestamp", "dwell"],
+            "not_stored": ["ip", "cookie", "fingerprint", "referer", "path beyond the token"],
+        }
 
     def endless(self, page: str) -> bytes:
         """The spider trap. Page N always exists. There is no page 1 of anything."""
@@ -217,22 +340,48 @@ class Tollbooth(BaseHTTPRequestHandler):
         print(fmt % args)
 
 
+def make_server(
+    host: str = "127.0.0.1",
+    port: int = 8080,
+    tarpit: float = 0.0,
+    canary_secret: str | None = None,
+) -> ThreadingHTTPServer:
+    """Build a fully initialised server. Tests use this, so they cannot drift."""
+    httpd = ThreadingHTTPServer((host, port), Tollbooth)
+    httpd.tarpit = tarpit  # type: ignore[attr-defined]
+    httpd.tally = {}  # type: ignore[attr-defined]
+    httpd.canary_hits = []  # type: ignore[attr-defined]
+    httpd.first_seen = {}  # type: ignore[attr-defined]
+    httpd.forged = 0  # type: ignore[attr-defined]
+    httpd.lock = threading.Lock()  # type: ignore[attr-defined]
+    httpd.canary_secret = (  # type: ignore[attr-defined]
+        canary_secret.encode() if canary_secret else secrets.token_bytes(32)
+    )
+    return httpd
+
+
+def _tally(hits: list[dict], key: str) -> dict:
+    out: dict[str, int] = {}
+    for hit in hits:
+        out[hit[key]] = out.get(hit[key], 0) + 1
+    return out
+
+
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--host", default="127.0.0.1")
     ap.add_argument("--port", type=int, default=8080)
     ap.add_argument("--tarpit", type=float, default=0.0,
                     help="seconds to hold each declared crawler (0 disables)")
+    ap.add_argument("--canary-secret", default=None,
+                    help="HMAC key for canary tokens (default: random per process)")
     args = ap.parse_args()
 
     if args.host not in ("127.0.0.1", "localhost", "::1"):
         print("warning: a public tarpit is a self-inflicted denial of service.")
         print("         it holds one thread per crawler for --tarpit seconds.\n")
 
-    httpd = ThreadingHTTPServer((args.host, args.port), Tollbooth)
-    httpd.tarpit = args.tarpit  # type: ignore[attr-defined]
-    httpd.tally = {}  # type: ignore[attr-defined]
-    httpd.lock = threading.Lock()  # type: ignore[attr-defined]
+    httpd = make_server(args.host, args.port, args.tarpit, args.canary_secret)
     print(f"tollbooth on http://{args.host}:{args.port}  (tarpit {args.tarpit}s)")
     try:
         httpd.serve_forever()

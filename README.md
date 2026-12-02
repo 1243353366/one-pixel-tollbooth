@@ -15,7 +15,7 @@ python3 probe.py           # what five extractor classes actually receive
 python3 -m unittest discover -s tests
 ```
 
-Nine traps, no dependencies, standard library plus Pillow for one PNG.
+Ten traps, no dependencies, standard library plus Pillow for one PNG.
 
 ---
 
@@ -45,19 +45,36 @@ shop page, and prints what each one received. Real output:
 ```
 true price on the page: 4.50
 
-A  text_only       605 chars   true price: False   decoys: ['0.00', '0.01', '99.00']
-B  rendered_text   436 chars   true price: False   decoys: ['0.00', '99.00']
+what each extractor class receives
+------------------------------------------------------------------------
+A  text_only       649 chars   true price: False   decoys: ['0.00', '0.01', '99.00']
+B  rendered_text   460 chars   true price: False   decoys: ['0.00', '99.00']
 C  price_regex       3 hits    true price: False   decoys: ['0.00', '0.01', '99.00']
 D  jsonld        price= 0.01      true price: False   decoys: ['0.01']
-E  vision        not run      true price: unmeasured here (OCR would read the PNG)
+E  vision        not run   true price: unmeasured here (OCR would read the PNG)
 
+the tollbooth
+------------------------------------------------------------------------
 GET / as GPTBot       -> 402 (payment required)
-GET / as Mozilla/5.0  -> 200 (the entire bypass, one line)
+GET / as Mozilla/5.0          -> 200 (the entire bypass, one line)
 
+the spider trap
+------------------------------------------------------------------------
 GET /archive?page=1       -> 200  845 bytes
 GET /archive?page=5000    -> 200  914 bytes
 GET /archive?page=999999  -> 200  961 bytes
+distinct bodies across 3 pages: 3
 any 404: False
+
+the canary
+------------------------------------------------------------------------
+links a person can click:    3
+links in the raw HTML:       5
+planted where nobody looks:  ['/canary?from=index-honeypot', '/canary?from=index-offcanvas']
+  /canary?from=index-honeypot -> 302 -> /c/index-honeypot.openai.1796232609.b57d0087 -> 200
+  /canary?from=index-offcanvas -> 302 -> /c/index-offcanvas.openai.1796232609.19876b8 -> 200
+report: hits=2 forged=0 by_family={'openai': 2}
+traversal: ['openai->index-honeypot@0.0s', 'openai->index-offcanvas@0.0s']
 ```
 
 Read the first block carefully, because it says something the joke did not
@@ -82,6 +99,7 @@ the text layer, and the text layer was never only for scrapers.
 | 7 | endless archive | crawl budgets | robots.txt | **works, cheapest** |
 | 8 | 402 tollbooth | declared crawlers | `-A "Mozilla/5.0"` | theatre |
 | 9 | tarpit | sequential crawlers | parallelism | self-DoS |
+| 10 | canary redirect | nothing, it is a sensor | clients that follow no links | **the only one you can act on** |
 
 Three things fall out of that table.
 
@@ -123,6 +141,67 @@ The one durable output is the log: a record of who ignored a stated price. That
 is a legal artefact, not a technical control.
 
 ---
+
+## The sensor that is not a trap
+
+The idea that produced trap 10 was better than the traps above it, and it is
+worth separating from them properly: instead of holding the crawler, redirect it
+to a canary token. The longer it stays confused, the more it tells you. Same
+practical result as an active response, without the hack-back risk.
+
+The second half of that is right, and it is the part that matters. The first
+half is not quite right: this is not the same practical thing at a lower price.
+It is a different category.
+
+| | tarpit, 402, endless archive | canary |
+|---|---|---|
+| costs the other side | time, budget, parse capacity | nothing |
+| costs you | threads, users, search ranking | one 302 |
+| is it an adverse effect | yes, and that is the liability | no, there is nothing to point at |
+| produces | a delay | a record |
+
+A tarpit is a denial of service you aimed at somebody. That is why it reads as
+retaliation even when it is a response to a request they made. A canary answers
+with a redirect, which is the most ordinary thing an HTTP server does, and then
+writes a log line. There is no adverse effect to litigate, no held connection,
+no loop. It is the version that survives review.
+
+**What it actually buys.** The token is signed rather than stored, so it carries
+its own provenance:
+
+```
+/c/index-honeypot.openai.1796232600.1bb3ea16
+   \___________/ \____/ \________/
+     where planted  claim   issued
+```
+
+Which means the interesting output is not a single hit, it is the sequence:
+
+```
+"traversal": ["openai->index-honeypot@0.0s", "openai->index-offcanvas@0.0s"]
+```
+
+Traversal order is a better identifier than a user agent string, because a user
+agent is a field the client writes and traversal order is not. It is the
+difference between asking someone their name and watching which doors they try.
+
+**Where it stops being honest.** Attribution is weaker than it looks. A hit
+proves *some* client fetched a URL you planted; it does not prove which, because
+user agents are self-declared and serious crawlers rotate egress. The one thing
+a canary proves reliably is **leakage**: if a token that was never published gets
+fetched, something read a page it should not have.
+
+And the token in the URL is a tracking identifier, which has its own regime,
+GDPR and ePrivacy included. So this server stores slug, family, timestamp and
+dwell, and `/toll/report` declares that in a `stored` / `not_stored` field rather
+than a paragraph of good intentions, with a test asserting it.
+
+**The part that does not survive contact.** "The longer they are confused, the
+more recon you get" only holds if something is keeping them confused, and that
+something is the tarpit. So the honest pairing is trap-to-hold, canary-to-watch,
+and the trap is the risky half. If the goal is genuinely lower risk, drop the
+trap and accept that a canary only fires for clients that follow hidden links,
+which is a small and shrinking population.
 
 ## The bill nobody itemises
 
@@ -166,13 +245,14 @@ it off loopback.
 ## Layout
 
 ```
-server.py                  the tollbooth: UA classification, 402, tarpit, spider trap
+server.py                  the tollbooth: UA classification, 402, tarpit, spider trap,
+                           signed canary tokens at /canary and /c/<token>
 probe.py                   five extractor classes, measured against the demo page
 site/index.html            the shop, with traps 1-6 inline and labelled
 site/price.png             the real price, as pixels
 site/robots.txt            disallows the trap, because a trap in robots.txt is abuse
-site/traps/                nine traps, isolated, each with its own verdict
-tests/test_traps.py        13 property tests
+site/traps/                ten traps, isolated, each with its own verdict
+tests/test_traps.py        18 property tests
 tools/make_price_png.py    regenerates the price image
 ```
 

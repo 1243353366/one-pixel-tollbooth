@@ -20,6 +20,7 @@ deliberately simple so that their assumptions are visible and arguable:
 
 from __future__ import annotations
 
+import http.client
 import json
 import os
 import re
@@ -109,6 +110,42 @@ class RenderedText(TextOnly):
         super().handle_data(data)
 
 
+class Anchors(HTMLParser):
+    """Every anchor on the page, tagged with whether a person could click it."""
+
+    HIDDEN_STYLE = ("display:none", "left:-9999px")
+    HIDDEN_CLASS = ("honeypot", "offcanvas")
+
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=True)
+        self._stack: list[bool] = []
+        self.links: list[tuple[str, bool]] = []  # (href, clickable)
+
+    def handle_starttag(self, tag, attrs):
+        a = dict(attrs)
+        style = (a.get("style") or "").replace(" ", "").lower()
+        cls = a.get("class") or ""
+        hidden = (
+            any(self._stack)
+            or any(h in style for h in self.HIDDEN_STYLE)
+            or any(c in cls for c in self.HIDDEN_CLASS)
+        )
+        if tag == "a" and a.get("href"):
+            self.links.append((a["href"], not hidden))
+        if tag not in VOID:
+            self._stack.append(hidden)
+
+    def handle_endtag(self, tag):
+        if self._stack:
+            self._stack.pop()
+
+    def visible(self) -> list[str]:
+        return [href for href, clickable in self.links if clickable]
+
+    def all_links(self) -> list[str]:
+        return [href for href, _ in self.links]
+
+
 def jsonld_price(html: str) -> str:
     for block in re.findall(
         r'<script[^>]*type="application/ld\+json"[^>]*>(.*?)</script>', html, re.S
@@ -121,6 +158,22 @@ def jsonld_price(html: str) -> str:
         if isinstance(offers, dict) and offers.get("price"):
             return str(offers["price"])
     return "-"
+
+
+def get_raw(path: str, ua: str = BROWSER_UA):
+    """Fetch without following redirects.
+
+    urllib follows 302 by default, which made the first version of this probe
+    report the canary landing as a 200 and claim the redirect never happened.
+    A measurement tool that follows the thing it is measuring is not measuring.
+    """
+    conn = http.client.HTTPConnection("127.0.0.1", PORT, timeout=10)
+    conn.request("GET", path, headers={"User-Agent": ua})
+    resp = conn.getresponse()
+    body = resp.read().decode("utf-8", "replace")
+    headers = dict(resp.getheaders())
+    conn.close()
+    return resp.status, headers, body
 
 
 def wait_ready(timeout: float = 8.0) -> None:
@@ -198,12 +251,47 @@ def main() -> int:
             print(f"GET /archive?page={n:<7} -> {st}  {size} bytes")
         print(f"distinct bodies across 3 pages: {len({v[1] for v in pages.values()})}")
         print(f"any 404: {any(v[0] == 404 for v in pages.values())}")
+        # The canary: what a DOM reader follows, and what a person never sees.
+        anchors = Anchors()
+        anchors.feed(html)
+        clickable = anchors.visible()
+        planted = [h for h in anchors.all_links() if h not in clickable]
+
+        followed = []
+        for link in planted:
+            status, headers, _ = get_raw(link, CRAWLER_UA)
+            location = headers.get("Location", "")
+            if location:
+                landed, _, _ = get_raw(location, CRAWLER_UA)
+            else:
+                landed = None
+            followed.append((link, status, location, landed))
+
+        canary = json.loads(fetch("/toll/report")[1])["canary"]
+
+        print()
+        print("the canary")
+        print("-" * 72)
+        print(f"links a person can click:    {len(clickable)}")
+        print(f"links in the raw HTML:       {len(anchors.all_links())}")
+        print(f"planted where nobody looks:  {planted}")
+        for link, status, location, landed in followed:
+            print(f"  {link} -> {status} -> {location[:44]} -> {landed}")
+        print(f"report: hits={canary['hits']} forged={canary['forged']} "
+              f"by_family={canary['by_family']}")
+        print(f"traversal: {canary['traversal']}")
         print()
         print("=" * 72)
         print("Read that table as the answer to the original idea: font size is")
         print("presentation, so A, C and D ignore it completely. Only B and E")
         print("ever cared about what the page looked like, and E is the class")
         print("that wins.")
+        print()
+        print("And read the canary as the answer to the second idea: the tarpit and")
+        print("the tollbooth try to make extraction expensive, which is retaliation")
+        print("with a smaller budget. The canary makes it visible instead, costs the")
+        print("other side nothing, and is the only one of the ten that produces")
+        print("something you can act on.")
         return 0
     finally:
         proc.terminate()

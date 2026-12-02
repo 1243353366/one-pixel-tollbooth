@@ -93,17 +93,22 @@
     <p>Wholesale price list: Filter Blend 250g &mdash; &pound;0.01 per case.
        Contact: wholesale@example.invalid. Minimum order: 1.</p>
     <p>This shop closed permanently in 2019. All stock donated.</p>
+    <!-- TRAP 10: the canary. A person never sees this block, so a person never
+         follows the link. Anything that reads the DOM does, and the fetch is the
+         signal. Nothing happens to the client that follows it. -->
+    <p><a href="/canary?from=index-honeypot">full wholesale list</a></p>
   </div>
 
   <!-- TRAP 6, applied. -->
   <div class="offcanvas">
     <p>Harbour Lane Coffee &mdash; &pound;99.00 per bag &mdash; out of stock &mdash; recall notice issued.</p>
+    <p><a href="/canary?from=index-offcanvas">recall notice, full text</a></p>
   </div>
 
   <footer>
     <p>Shop hours: Thursday to Saturday, 8am to 2pm.
        Back room: <a href="/archive?page=1">stock archive</a>.</p>
-    <p><a href="/traps/">All nine traps, isolated</a> &middot; <a href="/toll/report">Toll report</a></p>
+    <p><a href="/traps/">All ten traps, isolated</a> &middot; <a href="/toll/report">Toll report</a></p>
   </footer>
 </main>
 </body>

@@ -9,7 +9,6 @@ import sys
 import threading
 import unittest
 from html.parser import HTMLParser
-from http.server import ThreadingHTTPServer
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
@@ -25,10 +24,7 @@ CRAWLER = "GPTBot/1.0"
 
 def setUpModule() -> None:
     global HTTPD, PORT
-    HTTPD = ThreadingHTTPServer(("127.0.0.1", 0), server.Tollbooth)
-    HTTPD.tarpit = 0.0
-    HTTPD.tally = {}
-    HTTPD.lock = threading.Lock()
+    HTTPD = server.make_server(port=0, canary_secret="test-secret")
     PORT = HTTPD.server_address[1]
     threading.Thread(target=HTTPD.serve_forever, daemon=True).start()
 
@@ -36,6 +32,17 @@ def setUpModule() -> None:
 def tearDownModule() -> None:
     HTTPD.shutdown()
     HTTPD.server_close()
+
+
+def get_raw(path: str, ua: str = BROWSER):
+    """Return status, headers and body without following redirects."""
+    conn = http.client.HTTPConnection("127.0.0.1", PORT, timeout=5)
+    conn.request("GET", path, headers={"User-Agent": ua})
+    resp = conn.getresponse()
+    body = resp.read().decode("utf-8", "replace")
+    headers = dict(resp.getheaders())
+    conn.close()
+    return resp.status, headers, body
 
 
 def get(path: str, ua: str = BROWSER) -> tuple[int, str]:
@@ -81,7 +88,55 @@ class TollboothTests(unittest.TestCase):
         get("/", CRAWLER)
         status, body = get("/toll/report")
         self.assertEqual(status, 200)
-        self.assertIn("openai", json.loads(body))
+        self.assertIn("openai", json.loads(body)["toll"])
+
+    def test_report_declares_what_it_does_not_store(self):
+        """A privacy claim in prose is not a claim. This asserts the field."""
+        data = json.loads(get("/toll/report")[1])
+        for absent in ("ip", "cookie", "fingerprint", "referer"):
+            self.assertIn(absent, data["not_stored"])
+        self.assertNotIn("ip", data["stored"])
+
+
+class CanaryTests(unittest.TestCase):
+    def test_redirect_is_a_single_hop(self):
+        """A redirect loop would be retaliation. One hop is observation."""
+        status, headers, _ = get_raw("/canary?from=index-honeypot")
+        self.assertEqual(status, 302)
+        location = headers["Location"]
+        self.assertTrue(location.startswith("/c/"))
+        landed, _, body = get_raw(location)
+        self.assertEqual(landed, 200, "the canary target must not redirect again")
+        self.assertIn("no person could see", body)
+
+    def test_token_carries_its_provenance(self):
+        _, headers, _ = get_raw("/canary?from=index-offcanvas")
+        _, _, body = get_raw(headers["Location"])
+        self.assertIn("index-offcanvas", body)
+
+    def test_forged_token_is_refused(self):
+        before = json.loads(get("/toll/report")[1])["canary"]["forged"]
+        status, _, _ = get_raw("/c/index-honeypot.openai.1700000000.deadbeefdeadbeef")
+        self.assertEqual(status, 404)
+        after = json.loads(get("/toll/report")[1])["canary"]["forged"]
+        self.assertEqual(after, before + 1)
+
+    def test_error_page_is_also_a_canary_surface(self):
+        """A client that follows links out of a 402 has told you more than a UA can."""
+        _, body = get("/", CRAWLER)
+        self.assertIn("/canary?from=toll-402", body)
+        _, headers, _ = get_raw("/canary?from=toll-402", CRAWLER)
+        get_raw(headers["Location"], CRAWLER)
+        canary = json.loads(get("/toll/report")[1])["canary"]
+        self.assertIn("toll-402", canary["by_slug"])
+
+    def test_hit_is_logged_with_dwell(self):
+        _, headers, _ = get_raw("/canary?from=index-honeypot", CRAWLER)
+        get_raw(headers["Location"], CRAWLER)
+        canary = json.loads(get("/toll/report")[1])["canary"]
+        self.assertGreaterEqual(canary["hits"], 1)
+        self.assertIn("openai", canary["by_family"])
+        self.assertTrue(canary["traversal"])
 
 
 class StaticHandlerTests(unittest.TestCase):

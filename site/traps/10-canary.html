@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Trap 10: the canary redirect</title>
+<style>
+ body{margin:0;padding:3rem 1.5rem;background:#f6f2ea;color:#1c1a18;font:400 17px/1.6 ui-serif,Georgia,serif}
+ main{max-width:34rem;margin:0 auto} h1{font-size:1.4rem}
+ .reveal{background:#eae4d8;padding:1rem;border-radius:4px;font:400 .85rem/1.5 ui-monospace,monospace;white-space:pre-wrap}
+</style></head><body><main>
+<h1>Trap 10: the canary redirect</h1>
+<p>This is not a trap. It is a listening device, and it belongs in a different
+category from everything above it.</p>
+<p>A link sits inside the honeypot block and the off-canvas block on the shop
+page. No person can see either block, so no person follows either link. Anything
+that reads the DOM and follows what it finds arrives at <code>/canary</code>,
+gets a single 302, and lands on a page that says so.</p>
+<h2>Why it is the low-risk version of the same idea</h2>
+<p class="reveal">The tarpit and the endless archive impose a cost on the other side. That is
+retaliation dressed as defence, and it is what makes hack-back attractive in
+the first place.
+
+The canary imposes nothing. It answers a request the client chose to make,
+with a redirect, which is the most ordinary thing an HTTP server does. You do
+not touch their machine, you do not hold their connection, you do not charge
+them anything. You write a log line.
+
+That is why it survives legal and platform review when the tarpit does not:
+there is no adverse effect to point at.</p>
+<h2>What it actually tells you</h2>
+<p class="reveal">The token is signed, not stored, so it carries its own provenance:
+
+  /c/index-honeypot.openai.1796235000.4f2a...   <- where it was planted,
+                                                   what the client claimed,
+                                                   when it was issued
+
+  "traversal": ["openai->index-honeypot@0.0s", "openai->index-offcanvas@41.2s"]
+
+That second line is the part worth having. Dwell time is not a fingerprint on
+its own, but a *sequence* of canary fires is: which hidden link was followed,
+in what order, and how long after first contact. Traversal order is far more
+identifying than a user agent string, and unlike a user agent it is not a field
+the client gets to write.</p>
+<h2>Where it stops being honest</h2>
+<p class="reveal">Attribution is weaker than it looks. A hit proves *some* client fetched a URL
+you planted. It does not prove which client, because user agents are self
+declared and serious crawlers rotate egress. The one thing a canary proves
+reliably is leakage: if a token that was never published gets fetched, something
+read a page it should not have read.
+
+And the token in the URL is a tracking identifier. Covert tracking has its own
+regime, GDPR and ePrivacy included. So this server stores slug, family,
+timestamp and dwell, and the report says so in a field rather than a paragraph.
+No IP, no cookie, no referer, no fingerprint.</p>
+<h2>Verdict</h2>
+<p>Defeats: nothing. It is not a defence, it is a sensor.
+Loses to: any client that does not follow links, which includes most careful
+crawlers and every text-only extractor.
+Buys you: dwell time, traversal order, and a defensible record of who ignored
+a hidden signal. That is more useful than the tarpit, and it costs a 302.</p>
+<p><a href="/traps/">&larr; all traps</a></p>
+</main></body></html>

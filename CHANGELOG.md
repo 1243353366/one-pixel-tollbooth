@@ -31,6 +31,13 @@ Findings from the pre-push review, fixed in the same pass:
   report now declares `stored` and `not_stored` as fields, with a test that fails
   if `ip` ever appears in the first list.
 
+- **`/toll/report` read the tally outside the lock.** `count()` mutates that dict
+  from request threads, so serialising it unlocked could raise "dictionary
+  changed size during iteration" under load. Now a deep copy taken under the
+  lock. Fixed without a regression test: the window is timing-dependent, a test
+  for it would pass before the fix and prove nothing. Verified instead with 1,920
+  concurrent requests across 8 threads, zero unexpected statuses.
+
 Deliberately unchanged: user agent classification is still a classification
 signal, not an authorisation one, and `test_ua_sniffing_is_the_only_gate` keeps
 saying so.

@@ -23,6 +23,7 @@ usage:
 from __future__ import annotations
 
 import argparse
+import copy
 import hashlib
 import hmac
 import json
@@ -271,13 +272,18 @@ class Tollbooth(BaseHTTPRequestHandler):
             entry["paths"][path] = entry["paths"].get(path, 0) + 1
 
     def report(self) -> dict:
+        # Snapshot under the lock. Reading self.server.tally outside it let a
+        # concurrent count() add a key mid-serialisation, which is a
+        # "dictionary changed size during iteration" waiting for traffic.
         with self.server.lock:  # type: ignore[attr-defined]
+            toll = copy.deepcopy(self.server.tally)  # type: ignore[attr-defined]
             hits = list(self.server.canary_hits)  # type: ignore[attr-defined]
+            forged = self.server.forged  # type: ignore[attr-defined]
         return {
-            "toll": self.server.tally,  # type: ignore[attr-defined]
+            "toll": toll,
             "canary": {
                 "hits": len(hits),
-                "forged": self.server.forged,  # type: ignore[attr-defined]
+                "forged": forged,
                 "by_slug": _tally(hits, "slug"),
                 "by_family": _tally(hits, "family"),
                 "traversal": [f"{h['family']}->{h['slug']}@{h['dwell_s']}s" for h in hits],

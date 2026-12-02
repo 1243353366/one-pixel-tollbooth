@@ -1,0 +1,9 @@
+# This file is the honest signal. The trap only catches robots that ignore it,
+# which is the only population worth catching.
+User-agent: *
+Allow: /
+Disallow: /archive
+Disallow: /toll/
+
+# A robots.txt that points crawlers at the trap is what the actual bad actors do.
+# It also makes you the bad actor. Do not do that.

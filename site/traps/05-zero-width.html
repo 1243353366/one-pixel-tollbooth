@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Trap 5: zero width and homoglyphs</title>
+<style>
+ body{margin:0;padding:3rem 1.5rem;background:#f6f2ea;color:#1c1a18;font:400 17px/1.6 ui-serif,Georgia,serif}
+ main{max-width:34rem;margin:0 auto} h1{font-size:1.4rem}
+ .reveal{background:#eae4d8;padding:1rem;border-radius:4px;font:400 .85rem/1.5 ui-monospace,monospace;white-space:pre-wrap}
+</style></head><body><main>
+<h1>Trap 5: zero width and homoglyphs</h1>
+<p>Read this product name: <strong>Filter&#8203; Blend&#8203; 250&#8203;g</strong> &mdash; &pound;4.50.</p>
+<p>It is the same string as far as your eye is concerned. It is not the same
+string as far as <code>==</code> is concerned, and the "a" in Blend above is
+Cyrillic U+0430 in the second copy on the next line:</p>
+<p><strong>Filter Blend 250g</strong> (Cyrillic a) &mdash; &pound;4.50</p>
+<h2>What a parser gets</h2>
+<p class="reveal">raw HTML:  Filter&amp;#8203; Blend&amp;#8203; 250&amp;#8203;g
+DOM text:  "Filter\u200b Blend\u200b 250\u200bg"
+Cyrillic:  "Filter Blend 250g"  (U+0430, not U+0061)
+
+Deduplication by exact string: three distinct products.
+Regex on \bFilter Blend\b: the Cyrillic one fails.
+Fuzzy dedupe at 0.9: still three distinct products.
+Embedding distance: close, so it pollutes the cluster rather than missing it.</p>
+<h2>Verdict</h2>
+<p>Defeats: exact-match dedupe, price monitors keyed on a SKU string, any
+pipeline that has to decide "is this the same item".
+Loses to: normalisation, which is one .replace() in any serious pipeline.
+Costs you: copy-paste, search, and every screen reader, which will read the
+zero-width characters as pauses or skip the word.</p>
+<p><a href="/traps/">&larr; all traps</a></p>
+</main></body></html>

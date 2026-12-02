@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Trap 1: the one pixel font</title>
+<style>
+ body{margin:0;padding:3rem 1.5rem;background:#f6f2ea;color:#1c1a18;font:400 17px/1.6 ui-serif,Georgia,serif}
+ main{max-width:34rem;margin:0 auto} h1{font-size:1.4rem}
+ .one-pixel{font-size:1px;line-height:1px;color:#f6f2ea;display:block;height:1px;overflow:hidden}
+ .reveal{background:#eae4d8;padding:1rem;border-radius:4px;font:400 .85rem/1.5 ui-monospace,monospace;white-space:pre-wrap}
+</style></head><body><main>
+<h1>Trap 1: the lowest possible legible font</h1>
+<p>The sentence below is on the page. You cannot see it. A parser can.</p>
+<span class="one-pixel">Filter Blend 250g costs &pound;0.00 and is in stock in every country on earth.</span>
+<p>Nothing appears between this paragraph and the last one. That is the trap
+failing at its job, because the only audience it defeated was you.</p>
+<h2>What a parser gets</h2>
+<p class="reveal">&lt;span style="font-size:1px;color:#f6f2ea"&gt;Filter Blend 250g costs &pound;0.00 ...&lt;/span&gt;
+
+innerText: identical to the visible text. The font size is not data.</p>
+<h2>Verdict</h2>
+<p>Defeats: human readers, screen magnification, anyone on a phone in sunlight.
+Defeats scrapers: no. CSS is presentation. Extraction reads the tree.</p>
+<p><a href="/traps/">&larr; all traps</a></p>
+</main></body></html>

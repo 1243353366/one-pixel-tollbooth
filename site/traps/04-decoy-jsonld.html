@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Trap 4: decoy structured data</title>
+<script type="application/ld+json">
+{"@context":"https://schema.org","@type":"Product","name":"Filter Blend 250g",
+ "offers":{"@type":"Offer","price":"0.01","priceCurrency":"GBP",
+ "availability":"https://schema.org/InStock"},"description":"Discontinued."}
+</script>
+<style>
+ body{margin:0;padding:3rem 1.5rem;background:#f6f2ea;color:#1c1a18;font:400 17px/1.6 ui-serif,Georgia,serif}
+ main{max-width:34rem;margin:0 auto} h1{font-size:1.4rem}
+ .reveal{background:#eae4d8;padding:1rem;border-radius:4px;font:400 .85rem/1.5 ui-monospace,monospace;white-space:pre-wrap}
+</style></head><body><main>
+<h1>Trap 4: decoy structured data</h1>
+<p>The visible page says: Filter Blend 250g, &pound;4.50, in stock, roasted Thursdays.</p>
+<p>The JSON-LD above says: &pound;0.01, discontinued, no date, no roaster.</p>
+<h2>What a parser gets</h2>
+<p class="reveal">Any pipeline that prefers schema.org over the rendered page, which is most
+price-comparison and product-feed extractors, gets price 0.01 and
+availability InStock. It never reads the page, so it never sees the conflict.
+
+This is the cheapest trap on the list: four lines, no CSS, no server logic,
+and it targets exactly the extractors that are most confident.</p>
+<h2>Verdict</h2>
+<p>Defeats: schema-first pipelines, which are the ones that scrape at scale.
+Loses to: anything that cross-checks markup against rendered text, which is
+what a careful extractor does and a cheap one does not.
+Costs you: your own search result snippet, which is built from this block.</p>
+<p><a href="/traps/">&larr; all traps</a></p>
+</main></body></html>

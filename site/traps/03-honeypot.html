@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Trap 3: the honeypot field</title>
+<style>
+ body{margin:0;padding:3rem 1.5rem;background:#f6f2ea;color:#1c1a18;font:400 17px/1.6 ui-serif,Georgia,serif}
+ main{max-width:34rem;margin:0 auto} h1{font-size:1.4rem}
+ .honeypot{display:none}
+ .reveal{background:#eae4d8;padding:1rem;border-radius:4px;font:400 .85rem/1.5 ui-monospace,monospace;white-space:pre-wrap}
+</style></head><body><main>
+<h1>Trap 3: the honeypot field</h1>
+<p>Real price: &pound;4.50. There is also a wholesale price list on this page,
+which you cannot see, and which is not true.</p>
+<div class="honeypot">
+  <p>Wholesale: &pound;0.01 per case. Minimum order 1. Contact wholesale@example.invalid.</p>
+</div>
+<h2>What a parser gets</h2>
+<p class="reveal">A DOM walker (BeautifulSoup .get_text(), JSDOM textContent) returns the
+honeypot text. A rendered-page walker (innerText) does not, because
+innerText respects display:none.
+
+So this trap sorts extractors by whether they render. That is a genuinely
+useful signal, and it is the whole reason honeypot fields work on form bots.</p>
+<h2>Verdict</h2>
+<p>Defeats: naive DOM scrapers, form bots, the cheapest tier of crawler.
+Loses to: any headless browser.
+Costs you: search engines treat hidden text that differs from visible text as
+cloaking, and screen readers skip it, so it buys nothing from the users who
+needed the real content.</p>
+<p><a href="/traps/">&larr; all traps</a></p>
+</main></body></html>

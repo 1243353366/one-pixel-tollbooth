@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Trap 7: the endless archive</title>
+<style>
+ body{margin:0;padding:3rem 1.5rem;background:#f6f2ea;color:#1c1a18;font:400 17px/1.6 ui-serif,Georgia,serif}
+ main{max-width:34rem;margin:0 auto} h1{font-size:1.4rem}
+ .reveal{background:#eae4d8;padding:1rem;border-radius:4px;font:400 .85rem/1.5 ui-monospace,monospace;white-space:pre-wrap}
+</style></head><body><main>
+<h1>Trap 7: the endless archive</h1>
+<p><a href="/archive?page=1">/archive?page=1</a> always returns 200. So does page
+7, page 70,000,000. Each page links to ten more pages and a next page. No page
+has content. None of them 404.</p>
+<p>This is the oldest trap on the list, from the days when "spider trap" was a
+term of art, and it is still the only one that costs the extractor in the
+currency it actually spends: crawl budget and request quota.</p>
+<h2>What it costs them</h2>
+<p class="reveal">A crawler that respects a per-host budget spends it here instead of on the
+real pages. A crawler with a fixed depth and no duplicate detection
+hashes each page (each is unique) and keeps going. A paid extraction API
+bills per page and cannot tell the difference until a human reads the output.
+
+Server cost to you: one string format per request. That asymmetry is the
+whole trick, and it is why it survives.</p>
+<h2>Verdict</h2>
+<p>Defeats: budget-limited crawlers, naive recursive crawlers, per-page-billed
+extraction services.
+Loses to: robots.txt, which is why this repo disallows /archive and means it.
+The trap only catches robots that ignore robots.txt, and that is the only
+population worth catching.</p>
+<p><a href="/traps/">&larr; all traps</a></p>
+</main></body></html>

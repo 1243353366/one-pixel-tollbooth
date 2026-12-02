@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Trap 2: text as pixels</title>
+<style>
+ body{margin:0;padding:3rem 1.5rem;background:#f6f2ea;color:#1c1a18;font:400 17px/1.6 ui-serif,Georgia,serif}
+ main{max-width:34rem;margin:0 auto} h1{font-size:1.4rem}
+ .price img{height:56px;width:auto;display:block}
+ .reveal{background:#eae4d8;padding:1rem;border-radius:4px;font:400 .85rem/1.5 ui-monospace,monospace;white-space:pre-wrap}
+</style></head><body><main>
+<h1>Trap 2: text as pixels</h1>
+<p>The price of the bag is:</p>
+<p class="price"><img src="/price.png" alt="four pounds fifty" width="220" height="64"></p>
+<p>There is no text node containing that number. The only copy of it in the DOM
+is the alt attribute, which most extractors either drop or label as an
+accessibility string rather than a price.</p>
+<h2>What a parser gets</h2>
+<p class="reveal">&lt;img src="/price.png" alt="four pounds fifty"&gt;
+
+innerText: ""
+textContent: ""
+regex for /&pound;?\d+\.\d{2}/: no match</p>
+<h2>Verdict</h2>
+<p>Defeats: every text-only extractor, including readability heuristics and
+most LLM pipelines that strip tags before the model sees them.
+Loses to: anything that renders the page, OCR, or a vision model.
+This is the only "make the font unusable" idea that survives contact with a
+real scraper, because it stops being text at all.</p>
+<p><a href="/traps/">&larr; all traps</a></p>
+</main></body></html>

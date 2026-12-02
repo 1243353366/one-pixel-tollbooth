@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Nine traps, isolated</title>
+<style>
+ body{margin:0;padding:3rem 1.5rem;background:#f6f2ea;color:#1c1a18;
+      font:400 17px/1.6 ui-serif,Georgia,serif}
+ main{max-width:34rem;margin:0 auto}
+ h1{font-size:1.5rem;margin:0 0 2rem}
+ ol{padding-left:1.4rem}
+ li{margin:0 0 1rem}
+ code{font:400 .85rem/1.4 ui-monospace,monospace;background:#eae4d8;padding:.1rem .3rem;border-radius:3px}
+ .tag{font:400 .7rem/1 ui-monospace,monospace;color:#8a8175;text-transform:uppercase;letter-spacing:.08em}
+ a{color:#1c1a18}
+</style></head>
+<body><main>
+<h1>Nine traps, isolated</h1>
+<p>Six live in the page, three live in the server. Each one is here so you can
+watch a specific extractor class fail on it in isolation.</p>
+<ol>
+  <li><a href="/traps/01-one-pixel.html">The one pixel font</a> <span class="tag">page</span><br>
+      Unreadable to people, fully readable to parsers.</li>
+  <li><a href="/traps/02-text-as-pixels.html">Text as pixels</a> <span class="tag">page</span><br>
+      No text node exists, so no text extractor finds it.</li>
+  <li><a href="/traps/03-honeypot.html">The honeypot field</a> <span class="tag">page</span><br>
+      <code>display:none</code> hides it from people and nothing else.</li>
+  <li><a href="/traps/04-decoy-jsonld.html">Decoy structured data</a> <span class="tag">page</span><br>
+      Contradicts the page in the format built for machines.</li>
+  <li><a href="/traps/05-zero-width.html">Zero width and homoglyphs</a> <span class="tag">page</span><br>
+      Looks like one word, tokenises as another.</li>
+  <li><a href="/traps/06-offcanvas.html">The CSS-stripping survivor</a> <span class="tag">page</span><br>
+      Off canvas, so it comes back when stylesheets are dropped.</li>
+  <li><a href="/traps/07-spider-trap.html">The endless archive</a> <span class="tag">server</span><br>
+      Every page exists. No page is real.</li>
+  <li><a href="/traps/08-tollbooth.html">The 402 tollbooth</a> <span class="tag">server</span><br>
+      Charge them for the privilege of being lied to.</li>
+  <li><a href="/traps/09-tarpit.html">The tarpit</a> <span class="tag">server</span><br>
+      Hold the connection until their budget, not yours, runs out.</li>
+</ol>
+<p><a href="/">&larr; back to the shop</a></p>
+</main></body></html>

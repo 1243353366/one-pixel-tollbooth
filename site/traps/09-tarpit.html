@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Trap 9: the tarpit</title>
+<style>
+ body{margin:0;padding:3rem 1.5rem;background:#f6f2ea;color:#1c1a18;font:400 17px/1.6 ui-serif,Georgia,serif}
+ main{max-width:34rem;margin:0 auto} h1{font-size:1.4rem}
+ .reveal{background:#eae4d8;padding:1rem;border-radius:4px;font:400 .85rem/1.5 ui-monospace,monospace;white-space:pre-wrap}
+</style></head><body><main>
+<h1>Trap 9: the tarpit</h1>
+<p>Do not answer quickly. Hold the connection, one byte at a time, for as long as
+the other side will wait. Their timeout is a budget. Yours is a thread.</p>
+<h2>Try it</h2>
+<p class="reveal">python3 server.py --tarpit 30
+curl -A "python-requests/2.31" http://127.0.0.1:8080/     # waits 30s</p>
+<h2>Why it is off by default</h2>
+<p class="reveal">Every held connection is a thread you cannot serve a real visitor with.
+A crawler with 200 parallel workers and a 60s timeout costs you 200 threads
+and costs them 200 seconds of wall clock that they paid for either way.
+
+The asymmetry only works if holding is cheap for you and expensive for them.
+On a threaded server with a small thread pool, it is expensive for both, and
+you have built the denial of service that the crawler was going to build for
+you for free.</p>
+<h2>Verdict</h2>
+<p>Defeats: sequential crawlers with long timeouts, and anything that retries.
+Loses to: parallelism, short timeouts, and connection limits, all of which a
+serious extractor already has.
+Costs you: threads, and a public tarpit is a self-DoS. This repo defaults it
+to zero for that reason.</p>
+<p><a href="/traps/">&larr; all traps</a></p>
+</main></body></html>

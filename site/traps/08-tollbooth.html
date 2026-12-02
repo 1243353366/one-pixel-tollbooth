@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Trap 8: the 402 tollbooth</title>
+<style>
+ body{margin:0;padding:3rem 1.5rem;background:#f6f2ea;color:#1c1a18;font:400 17px/1.6 ui-serif,Georgia,serif}
+ main{max-width:34rem;margin:0 auto} h1{font-size:1.4rem}
+ .reveal{background:#eae4d8;padding:1rem;border-radius:4px;font:400 .85rem/1.5 ui-monospace,monospace;white-space:pre-wrap}
+</style></head><body><main>
+<h1>Trap 8: the 402 tollbooth</h1>
+<p>A rate limit is a mercy: it tells the crawler to come back later and it will
+be served. The tollbooth is the other idea. Answer the request, charge for it,
+and hand over data that is 400 items long and 1 item true.</p>
+<h2>Try it</h2>
+<p class="reveal">curl -i -A "GPTBot/1.0" http://127.0.0.1:8080/
+
+HTTP/1.1 402 Payment Required
+X-Toll-Amount: 0.02 GBP
+X-Toll-Reason: automated-access
+
+&lt;h1&gt;402 Payment Required&lt;/h1&gt;
+... 400 menu items, one of which is real ...</p>
+<h2>What it actually buys you</h2>
+<p class="reveal">A declared crawler gets a truthful status code, an honest price, and a page
+that costs it parse time and returns nothing extractable. You get a log of who
+ignored the price, which is the only part with legal value.
+
+A crawler that wants in sends a browser user agent and gets the real page.
+That is the entire bypass, it is one line, and it means this is a speed bump,
+not a gate. Real enforcement is authentication, not user agent sniffing.</p>
+<h2>Verdict</h2>
+<p>Defeats: declared, cooperative, or badly written crawlers.
+Loses to: <code>curl -A "Mozilla/5.0"</code>, which is what every serious one does.
+Costs you: the crawler that would have respected a 429.</p>
+<p><a href="/traps/">&larr; all traps</a></p>
+</main></body></html>

@@ -152,9 +152,89 @@ class StaticHandlerTests(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertIn("one pixel font", body)
 
+    def test_robots_is_served_to_declared_crawlers(self):
+        """Otherwise the compliance signal does not exist to be measured."""
+        status, body = get("/robots.txt", CRAWLER)
+        self.assertEqual(status, 200)
+        self.assertIn("Disallow: /archive", body)
+
     def test_robots_disallows_the_trap(self):
         _, body = get("/robots.txt")
         self.assertIn("Disallow: /archive", body)
+
+
+class SignalTests(unittest.TestCase):
+    """Its own server, so the profile cannot depend on what other tests fetched."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.srv = server.make_server(port=0, canary_secret="signal-test")
+        threading.Thread(target=cls.srv.serve_forever, daemon=True).start()
+        cls.port = cls.srv.server_address[1]
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.srv.shutdown()
+        cls.srv.server_close()
+
+    def get(self, path: str, ua: str = BROWSER) -> tuple[int, str]:
+        conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=5)
+        conn.request("GET", path, headers={"User-Agent": ua})
+        resp = conn.getresponse()
+        body = resp.read().decode("utf-8", "replace")
+        conn.close()
+        return resp.status, body
+
+    def test_signal_separates_a_renderer_from_a_parser(self):
+        """The whole point: a bot is a client that behaves unlike the browser."""
+        self.get("/", "Mozilla/5.0 (Macintosh) AppleWebKit/537.36 Chrome/126.0")
+        self.get("/price.png", "Mozilla/5.0 (Macintosh) AppleWebKit/537.36 Chrome/126.0")
+        self.get("/robots.txt", CRAWLER)
+        clients = json.loads(self.get("/signal")[1])["clients"]
+        self.assertTrue(clients["unclassified"]["fetches_images"])
+        self.assertFalse(clients["openai"]["fetches_images"])
+
+    def test_a_402_is_not_a_fetch(self):
+        """A client that asked for an image and was refused did not receive it."""
+        self.get("/price.png", CRAWLER)          # refused
+        self.get("/robots.txt", CRAWLER)         # served, so the client is profiled
+        profile = json.loads(self.get("/signal")[1])["clients"]["openai"]
+        self.assertIn("/robots.txt", profile["paths"])   # the test is not vacuous
+        self.assertNotIn("/price.png", profile["paths"])
+        self.assertFalse(profile["fetches_images"])
+
+    def test_signal_declares_what_it_never_touched(self):
+        """The list of things not collected is a field, not a promise in prose."""
+        absent = json.loads(get("/signal")[1])["not_derived_from"]
+        for item in ("ip", "cookie", "canvas", "webgl", "keyboard", "mouse",
+                     "wifi", "processes", "ports"):
+            self.assertIn(item, absent)
+
+    def test_signal_is_built_only_from_the_request(self):
+        data = json.loads(get("/signal")[1])
+        self.assertEqual(
+            data["derived_from"],
+            ["request line", "headers and their order",
+             "path sequence", "timing between requests"],
+        )
+
+    def test_reports_are_closed_off_loopback(self):
+        """Exposing your own visitor log should take a deliberate flag."""
+        srv = server.make_server(port=0, allow_reports=False)
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        try:
+            for path in ("/toll/report", "/signal"):
+                conn = http.client.HTTPConnection(
+                    "127.0.0.1", srv.server_address[1], timeout=5
+                )
+                conn.request("GET", path, headers={"User-Agent": BROWSER})
+                resp = conn.getresponse()
+                resp.read()
+                conn.close()
+                self.assertEqual(resp.status, 403, f"{path} was readable")
+        finally:
+            srv.shutdown()
+            srv.server_close()
 
 
 class TrapPropertyTests(unittest.TestCase):

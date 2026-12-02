@@ -187,6 +187,23 @@ class Tollbooth(BaseHTTPRequestHandler):
         ua = self.headers.get("User-Agent", "")
         family = classify(ua)
 
+        self.family = family or "unclassified"
+
+        # Operator routes are governed by gate_reports() alone. Putting them
+        # behind the UA gate meant a non-browser client got a 402 when reading
+        # your own log, which is the wrong control in the wrong place.
+        if path == "/toll/report":
+            if self.gate_reports():
+                self.serve_bytes(json.dumps(self.report(), indent=2).encode(),
+                                 "application/json")
+            return
+
+        if path == "/signal":
+            if self.gate_reports():
+                self.serve_bytes(json.dumps(self.signals(), indent=2).encode(),
+                                 "application/json")
+            return
+
         # The canary must be reachable by crawlers, so it is handled before the
         # 402 gate. A canary behind the tollbooth only ever fires for humans.
         if path == "/canary":
@@ -196,7 +213,10 @@ class Tollbooth(BaseHTTPRequestHandler):
             self.serve_landing(path[3:], family)
             return
 
-        if family and not path.startswith("/static/"):
+        # robots.txt is served to everyone, crawlers included. Tolling it would
+        # delete the compliance signal that traps 7 and 10 depend on: you cannot
+        # catch a robot ignoring a rule it was never allowed to read.
+        if family and path != "/robots.txt" and not path.startswith("/static/"):
             self.count(family, path)
             if self.server.tarpit:  # type: ignore[attr-defined]
                 time.sleep(self.server.tarpit)  # type: ignore[attr-defined]
@@ -212,11 +232,6 @@ class Tollbooth(BaseHTTPRequestHandler):
         if path == "/archive":
             page = parse_qs(parsed.query).get("page", ["1"])[0]
             self.serve_bytes(self.endless(page))
-            return
-
-        if path == "/toll/report":
-            body = json.dumps(self.report(), indent=2).encode()
-            self.serve_bytes(body, "application/json")
             return
 
         self.serve_static(path)
@@ -260,6 +275,22 @@ class Tollbooth(BaseHTTPRequestHandler):
 
     # -- helpers ---------------------------------------------------------
 
+    def gate_reports(self) -> bool:
+        """Both report endpoints expose your own visitor log. Keep them shut
+        unless the server is on loopback or the operator opted in."""
+        if self.server.allow_reports:  # type: ignore[attr-defined]
+            return True
+        self.serve_bytes(
+            b"forbidden: reports are closed on a non-loopback bind\n",
+            "text/plain; charset=utf-8",
+            status=403,
+        )
+        return False
+
+    def header_signature(self) -> str:
+        """The header stack as sent, in order. This is the client's own text."""
+        return ",".join(k.lower() for k in self.headers.keys())
+
     def bump(self, _key: str) -> None:
         with self.server.lock:  # type: ignore[attr-defined]
             self.server.forged += 1  # type: ignore[attr-defined]
@@ -270,6 +301,18 @@ class Tollbooth(BaseHTTPRequestHandler):
             entry = tally.setdefault(family, {"hits": 0, "paths": {}})
             entry["hits"] += 1
             entry["paths"][path] = entry["paths"].get(path, 0) + 1
+
+    def note(self, family: str, path: str) -> None:
+        """One row per request, from the request alone. Bounded, because demo."""
+        with self.server.lock:  # type: ignore[attr-defined]
+            sig = self.server.signals.setdefault(  # type: ignore[attr-defined]
+                family, {"paths": set(), "headers": {}, "times": []}
+            )
+            sig["paths"].add(path)
+            h = self.header_signature()
+            sig["headers"][h] = sig["headers"].get(h, 0) + 1
+            sig["times"].append(time.time())
+            del sig["times"][:-200]
 
     def report(self) -> dict:
         # Snapshot under the lock. Reading self.server.tally outside it let a
@@ -290,6 +333,45 @@ class Tollbooth(BaseHTTPRequestHandler):
             },
             "stored": ["slug", "family", "timestamp", "dwell"],
             "not_stored": ["ip", "cookie", "fingerprint", "referer", "path beyond the token"],
+        }
+
+    @staticmethod
+    def judge(profile: dict) -> str:
+        if not profile["fetches_images"] and not profile["fetches_css"]:
+            return "text only: parsed the HTML and never rendered it"
+        if profile["followed_hidden_link"]:
+            return "rendered assets and followed a link no person can see"
+        if profile["ignored_robots"]:
+            return "rendered assets and walked a path robots.txt disallows"
+        return "rendered assets, no hidden link followed"
+
+    def signals(self) -> dict:
+        """Everything here came from the request. Nothing was taken from the client."""
+        with self.server.lock:  # type: ignore[attr-defined]
+            raw = copy.deepcopy(self.server.signals)  # type: ignore[attr-defined]
+        clients = {}
+        for family, sig in raw.items():
+            paths = sorted(sig["paths"])
+            gaps = [round(b - a, 3) for a, b in zip(sig["times"], sig["times"][1:])]
+            profile = {
+                "requests": len(sig["times"]),
+                "fetches_images": any(p.endswith((".png", ".jpg", ".svg")) for p in paths),
+                "fetches_css": any(p.endswith(".css") for p in paths),
+                "asked_for_robots": "/robots.txt" in paths,
+                "followed_hidden_link": any(p.startswith(("/c/", "/canary")) for p in paths),
+                "ignored_robots": "/archive" in paths,
+                "header_signatures": sig["headers"],
+                "median_gap_s": sorted(gaps)[len(gaps) // 2] if gaps else None,
+                "paths": paths[:12],
+            }
+            profile["verdict"] = self.judge(profile)
+            clients[family] = profile
+        return {
+            "clients": clients,
+            "derived_from": ["request line", "headers and their order",
+                             "path sequence", "timing between requests"],
+            "not_derived_from": ["ip", "cookie", "canvas", "webgl", "audio", "fonts",
+                                 "keyboard", "mouse", "wifi", "processes", "ports"],
         }
 
     def endless(self, page: str) -> bytes:
@@ -319,6 +401,12 @@ class Tollbooth(BaseHTTPRequestHandler):
         ctype: str = "text/html; charset=utf-8",
         status: int = 200,
     ) -> None:
+        # Only served responses are recorded. A 402 means the client asked for
+        # the asset and did not get it, so counting it as a fetch would make
+        # /signal claim a bot rendered a page it never received.
+        served_path = urlparse(self.path).path
+        if status == 200 and not served_path.startswith(("/toll/report", "/signal")):
+            self.note(getattr(self, "family", "unclassified"), served_path)
         self.send_response(status)
         self.send_header("Content-Type", ctype)
         self.send_header("Content-Length", str(len(body)))
@@ -351,6 +439,7 @@ def make_server(
     port: int = 8080,
     tarpit: float = 0.0,
     canary_secret: str | None = None,
+    allow_reports: bool | None = None,
 ) -> ThreadingHTTPServer:
     """Build a fully initialised server. Tests use this, so they cannot drift."""
     httpd = ThreadingHTTPServer((host, port), Tollbooth)
@@ -359,6 +448,10 @@ def make_server(
     httpd.canary_hits = []  # type: ignore[attr-defined]
     httpd.first_seen = {}  # type: ignore[attr-defined]
     httpd.forged = 0  # type: ignore[attr-defined]
+    httpd.signals = {}  # type: ignore[attr-defined]
+    httpd.allow_reports = (  # type: ignore[attr-defined]
+        allow_reports if allow_reports is not None else host in ("127.0.0.1", "localhost", "::1")
+    )
     httpd.lock = threading.Lock()  # type: ignore[attr-defined]
     httpd.canary_secret = (  # type: ignore[attr-defined]
         canary_secret.encode() if canary_secret else secrets.token_bytes(32)

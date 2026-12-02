@@ -26,6 +26,7 @@ import os
 import re
 import subprocess
 import sys
+import threading
 import time
 import urllib.error
 import urllib.request
@@ -176,6 +177,72 @@ def get_raw(path: str, ua: str = BROWSER_UA):
     return resp.status, headers, body
 
 
+BROWSERISH = ("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 "
+              "(KHTML, like Gecko) Chrome/126.0 Safari/537.36")
+FIREFOXISH = "Mozilla/5.0 (X11; Linux x86_64; rv:127.0) Gecko/20100101 Firefox/127.0"
+
+
+def signal_section() -> None:
+    """Two clients against a clean server, so the baseline is really a browser."""
+    import server as tollbooth
+
+    tollbooth.Tollbooth.log_message = lambda *a, **k: None
+    srv = tollbooth.make_server(port=0, canary_secret="probe")
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    port = srv.server_address[1]
+
+    def hit(path: str, ua: str):
+        conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+        conn.request("GET", path, headers={"User-Agent": ua})
+        resp = conn.getresponse()
+        body = resp.read().decode("utf-8", "replace")
+        headers = dict(resp.getheaders())
+        conn.close()
+        return resp.status, headers, body
+
+    try:
+        # a person: reads the page and fetches the image it references
+        hit("/", BROWSERISH)
+        hit("/price.png", BROWSERISH)
+
+        # a headless browser wearing a normal browser user agent: renders the
+        # page, fetches the image, then follows what it finds in the DOM
+        _, _, page = hit("/", FIREFOXISH)
+        hit("/price.png", FIREFOXISH)
+        for link in re.findall(r'href="(/canary\?from=[^"]+)"', page):
+            _, headers, _ = hit(link, FIREFOXISH)
+            if headers.get("Location"):
+                hit(headers["Location"], FIREFOXISH)
+
+        # a text-only crawler: asks for robots.txt, never fetches an image
+        hit("/robots.txt", CRAWLER_UA)
+        hit("/", CRAWLER_UA)
+
+        report = json.loads(hit("/signal", BROWSERISH)[2])
+    finally:
+        srv.shutdown()
+        srv.server_close()
+
+    print()
+    print("the signal report (request only, nothing taken from the client)")
+    print("-" * 72)
+    for fam in ("unclassified", "openai"):
+        prof = report["clients"].get(fam)
+        if not prof:
+            continue
+        print(f"{fam:13} images={str(prof['fetches_images']):5} "
+              f"robots={str(prof['asked_for_robots']):5} "
+              f"canary={str(prof['followed_hidden_link']):5} "
+              f"gap={prof['median_gap_s']}s")
+        print(f"              {prof['verdict']}")
+    print(f"not derived from: {', '.join(report['not_derived_from'])}")
+    print()
+    print("The person and the headless client share a row, because their user")
+    print("agents are identical and the profile is keyed by declared family.")
+    print("That merge is the finding: the canary is the only signal that")
+    print("separated them, and the row reports it rather than hiding it.")
+
+
 def wait_ready(timeout: float = 8.0) -> None:
     deadline = time.time() + timeout
     while time.time() < deadline:
@@ -280,6 +347,7 @@ def main() -> int:
         print(f"report: hits={canary['hits']} forged={canary['forged']} "
               f"by_family={canary['by_family']}")
         print(f"traversal: {canary['traversal']}")
+        signal_section()
         print()
         print("=" * 72)
         print("Read that table as the answer to the original idea: font size is")

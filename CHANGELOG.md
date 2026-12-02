@@ -1,5 +1,39 @@
 # Changelog
 
+## 0.3.0 - 2026-12-02
+
+**`/signal`**, and [docs/the-line.md](docs/the-line.md).
+
+The line document draws the boundary that this project sits on: observing a
+request versus interrogating a client, with each proposed signal (ports, child
+processes, keyboard, mouse, BSSID, fingerprint, hardware) given its actual
+implementation cost and its reason for being out. The test it settles on is one
+sentence: did the client send it to you, or did you go and get it.
+
+`/signal` is the constructive half. It reports only what the request carried:
+whether the client fetched the stylesheet, fetched the image, asked for
+robots.txt and then walked a disallowed path, followed a link no person can see,
+what the header stack looks like, and the median gap between requests. No client
+side collection at all, and the report declares that in a `not_derived_from`
+field with a test asserting it.
+
+Findings from the pre-push review, fixed in the same pass:
+
+- **Signals were only recorded for clients that declared themselves crawlers.**
+  That removed the baseline, which is the entire comparison: the argument is
+  that a bot behaves unlike the browser next to it, and you cannot show that if
+  you only profile the bots. Now recorded for every client.
+- **The report endpoints sat behind the UA gate**, so any non-browser client got
+  a `402` when reading the operator's own log. Moved above the gate; they are
+  governed by the bind address instead.
+- **Exposing the visitor log took no deliberate act.** `/toll/report` and
+  `/signal` are now `403` unless the server is on loopback or the operator passes
+  `--expose-reports`, with `test_reports_are_closed_off_loopback`.
+
+Deliberately not built: port scanning, process enumeration, keystroke or mouse
+capture, BSSID collection, and canvas or audio fingerprinting. Some are easy.
+The difficulty is not the constraint, the target is.
+
 ## 0.2.0 - 2026-12-02
 
 Trap 10: **the canary redirect**. Instead of holding a crawler, redirect it to a

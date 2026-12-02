@@ -71,10 +71,23 @@ the canary
 links a person can click:    3
 links in the raw HTML:       5
 planted where nobody looks:  ['/canary?from=index-honeypot', '/canary?from=index-offcanvas']
-  /canary?from=index-honeypot -> 302 -> /c/index-honeypot.openai.1796232609.b57d0087 -> 200
-  /canary?from=index-offcanvas -> 302 -> /c/index-offcanvas.openai.1796232609.19876b8 -> 200
+  /canary?from=index-honeypot -> 302 -> /c/index-honeypot.openai.1796232854.b4d2bccd -> 200
+  /canary?from=index-offcanvas -> 302 -> /c/index-offcanvas.openai.1796232854.99138af -> 200
 report: hits=2 forged=0 by_family={'openai': 2}
 traversal: ['openai->index-honeypot@0.0s', 'openai->index-offcanvas@0.0s']
+
+the signal report (request only, nothing taken from the client)
+------------------------------------------------------------------------
+unclassified  images=True  robots=False canary=True  gap=0.001s
+              rendered assets and followed a link no person can see
+openai        images=False robots=True  canary=False gap=Nones
+              text only: parsed the HTML and never rendered it
+not derived from: ip, cookie, canvas, webgl, audio, fonts, keyboard, mouse, wifi, processes, ports
+
+The person and the headless client share a row, because their user
+agents are identical and the profile is keyed by declared family.
+That merge is the finding: the canary is the only signal that
+separated them, and the row reports it rather than hiding it.
 ```
 
 Read the first block carefully, because it says something the joke did not
@@ -203,6 +216,44 @@ and the trap is the risky half. If the goal is genuinely lower risk, drop the
 trap and accept that a canary only fires for clients that follow hidden links,
 which is a small and shrinking population.
 
+## Recon, and where the line is
+
+The obvious next step from a canary is to learn more. Ports, child processes,
+mouse, keyboard, BSSID, hardware. Each step is technically interesting and each
+one moves the target from the thing scraping you to the person visiting you.
+
+None of that is in this repo, and [docs/the-line.md](docs/the-line.md) says why
+per signal, with what it would actually take and where the legal line sits. The
+short version is one test: **did the client send it to you, or did you go and get
+it?** A user agent is sent. A canvas hash is taken.
+
+What is here is `/signal`, which reports only what the request carried:
+
+```
+unclassified  images=True  robots=False canary=True  gap=0.002s
+              rendered assets and followed a link no person can see
+openai        images=False robots=True  canary=False gap=Nones
+              text only: parsed the HTML and never rendered it
+```
+
+That comparison is the whole argument, including the part that is not flattering.
+The person and the headless client share the `unclassified` row, because their
+user agents are identical and the profile is keyed by declared family. The
+canary is the only signal that separated them, and the row says so rather than
+reporting a clean baseline it does not have.
+
+A bot is not identifiable by its machine,
+it is identifiable by behaving unlike the browser next to it: it skips the
+stylesheet, skips the image, follows links no person can see, and moves at
+metronome speed. All of it is ordinary server logging. None of it touches the
+visitor's device, and it separates machines from people more reliably than a
+fingerprint does, because a fingerprint answers "which device" and this answers
+"does this thing behave like a browser", which is the actual question.
+
+On hiding it in a boring environment: the instinct is right and the object is
+wrong. A boring page is a good honeypot because it has no tells. Hide the bait,
+disclose the logging.
+
 ## The bill nobody itemises
 
 Every trap that works against an extractor works against somebody else too.
@@ -246,11 +297,13 @@ it off loopback.
 
 ```
 server.py                  the tollbooth: UA classification, 402, tarpit, spider trap,
-                           signed canary tokens at /canary and /c/<token>
+                           signed canary tokens at /canary and /c/<token>, and
+                           /signal, which reports only what the request carried
 probe.py                   five extractor classes, measured against the demo page
 site/index.html            the shop, with traps 1-6 inline and labelled
 site/price.png             the real price, as pixels
 site/robots.txt            disallows the trap, because a trap in robots.txt is abuse
+docs/the-line.md           the boundary between anti-scraping and recon, per signal
 site/traps/                ten traps, isolated, each with its own verdict
 tests/test_traps.py        18 property tests
 tools/make_price_png.py    regenerates the price image

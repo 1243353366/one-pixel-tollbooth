@@ -178,6 +178,20 @@ def canary_landing(info: dict, dwell: float) -> bytes:
 """.encode()
 
 
+def blank_signal() -> dict:
+    """One client record. Defined once because three call sites create it."""
+    return {
+        "paths": set(),
+        "headers": {},
+        "times": [],
+        "contradictions": set(),
+        "hold": [],
+        "cookies": {"offered": 0, "returned": 0},
+        "conditional": 0,
+        "meta": {},
+    }
+
+
 class Tollbooth(BaseHTTPRequestHandler):
     server_version = "OnePixelTollbooth/1.1"
 
@@ -190,6 +204,21 @@ class Tollbooth(BaseHTTPRequestHandler):
         family = classify(ua)
 
         self.family = family or "unclassified"
+        self.extra_headers = {}
+        with self.server.lock:  # type: ignore[attr-defined]
+            sig = self.server.signals.setdefault(  # type: ignore[attr-defined]
+                self.family, blank_signal()
+            )
+            sig["meta"]["language"] = self.headers.get("Accept-Language")
+            sig["meta"]["http_version"] = self.request_version
+            # Cookie echo: did it return what it was given? A browser does.
+            if "sb_seen=" in self.headers.get("Cookie", ""):
+                sig["cookies"]["returned"] += 1
+            else:
+                sig["cookies"]["offered"] += 1
+                self.extra_headers["Set-Cookie"] = "sb_seen=1; Path=/; SameSite=Lax"
+            if self.headers.get("If-None-Match"):
+                sig["conditional"] += 1
 
         # Operator routes are governed by gate_reports() alone. Putting them
         # behind the UA gate meant a non-browser client got a 402 when reading
@@ -314,11 +343,7 @@ class Tollbooth(BaseHTTPRequestHandler):
     def note(self, family: str, path: str) -> None:
         """One row per request, from the request alone. Bounded, because demo."""
         with self.server.lock:  # type: ignore[attr-defined]
-            sig = self.server.signals.setdefault(  # type: ignore[attr-defined]
-                family,
-                {"paths": set(), "headers": {}, "times": [],
-                 "contradictions": set(), "hold": []},
-            )
+            sig = self.server.signals.setdefault(family, blank_signal())  # type: ignore[attr-defined]
             sig["paths"].add(path)
             h = self.header_signature()
             sig["headers"][h] = sig["headers"].get(h, 0) + 1
@@ -368,6 +393,11 @@ class Tollbooth(BaseHTTPRequestHandler):
         for family, sig in raw.items():
             paths = sorted(sig["paths"])
             gaps = [round(b - a, 3) for a, b in zip(sig["times"], sig["times"][1:])]
+            times = sig["times"]
+            burst = max(
+                (sum(1 for u in times[i:] if u - t < 1.0) for i, t in enumerate(times)),
+                default=0,
+            )
             profile = {
                 "requests": len(sig["times"]),
                 "fetches_images": any(p.endswith((".png", ".jpg", ".svg")) for p in paths),
@@ -377,6 +407,16 @@ class Tollbooth(BaseHTTPRequestHandler):
                 "ignored_robots": "/archive" in paths,
                 "header_signatures": sig["headers"],
                 "median_gap_s": sorted(gaps)[len(gaps) // 2] if gaps else None,
+                "cadence": {
+                    "min_gap_s": min(gaps) if gaps else None,
+                    "median_gap_s": sorted(gaps)[len(gaps) // 2] if gaps else None,
+                    "max_gap_s": max(gaps) if gaps else None,
+                    "max_per_second": burst,
+                },
+                "language": sig["meta"].get("language"),
+                "http_version": sig["meta"].get("http_version"),
+                "cookie_echo": sig["cookies"],
+                "conditional_requests": sig["conditional"],
                 "paths": paths[:12],
                 "contradictions": sorted(sig["contradictions"]),
                 "hold": self.hold_summary(sig["hold"]),
@@ -389,8 +429,17 @@ class Tollbooth(BaseHTTPRequestHandler):
             "clients": clients,
             "derived_from": ["request line", "headers and their order",
                              "path sequence", "timing between requests"],
-            "not_derived_from": ["ip", "cookie", "canvas", "webgl", "audio", "fonts",
+            "not_derived_from": ["ip", "canvas", "webgl", "audio", "fonts",
                                  "keyboard", "mouse", "wifi", "processes", "ports"],
+            # The cookie is declared rather than omitted. It carries no value
+            # beyond its own presence, so it identifies nobody, and saying so in
+            # a field is the difference between a claim and a promise.
+            "cookie_policy": {
+                "name": "sb_seen",
+                "value": "1",
+                "identifies": False,
+                "purpose": "whether the client returns state it was given",
+            },
         }
 
     HOLD_STEPS = 5
@@ -427,9 +476,7 @@ class Tollbooth(BaseHTTPRequestHandler):
         self.serve_bytes(self.hold_page(step))
         with self.server.lock:  # type: ignore[attr-defined]
             sig = self.server.signals.setdefault(  # type: ignore[attr-defined]
-                self.family,
-                {"paths": set(), "headers": {}, "times": [],
-                 "contradictions": set(), "hold": []},
+                self.family, blank_signal()
             )
             sig["hold"].append((step, round(time.time(), 3)))
 
@@ -479,9 +526,20 @@ class Tollbooth(BaseHTTPRequestHandler):
         served_path = urlparse(self.path).path
         if status == 200 and not served_path.startswith(("/toll/report", "/signal")):
             self.note(getattr(self, "family", "unclassified"), served_path)
+
+        etag = '"' + hashlib.sha1(body).hexdigest()[:16] + '"'
+        if self.headers.get("If-None-Match") == etag:
+            self.send_response(304)
+            self.send_header("ETag", etag)
+            self.end_headers()
+            return
+
         self.send_response(status)
         self.send_header("Content-Type", ctype)
         self.send_header("Content-Length", str(len(body)))
+        self.send_header("ETag", etag)
+        for name, value in getattr(self, "extra_headers", {}).items():
+            self.send_header(name, value)
         self.end_headers()
         if self.command != "HEAD":
             self.wfile.write(body)

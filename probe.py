@@ -258,6 +258,11 @@ def signal_section() -> None:
               f"canary={str(prof['followed_hidden_link']):5} "
               f"gap={prof['median_gap_s']}s")
         print(f"              {prof['verdict']}")
+        cookies = prof["cookie_echo"]
+        print(f"              cookies {cookies['returned']}/{cookies['offered']} returned"
+              f"  conditional {prof['conditional_requests']}"
+              f"  lang {prof['language']}"
+              f"  {prof['http_version']}")
     print(f"not derived from: {', '.join(report['not_derived_from'])}")
     print()
     print("cross-signal consistency (headers only, nothing measured on the client)")

@@ -71,8 +71,8 @@ the canary
 links a person can click:    3
 links in the raw HTML:       5
 planted where nobody looks:  ['/canary?from=index-honeypot', '/canary?from=index-offcanvas']
-  /canary?from=index-honeypot -> 302 -> /c/index-honeypot.openai.1796233007.0a9ba665 -> 200
-  /canary?from=index-offcanvas -> 302 -> /c/index-offcanvas.openai.1796233007.332e5ee -> 200
+  /canary?from=index-honeypot -> 302 -> /c/index-honeypot.openai.1796233166.85b2b218 -> 200
+  /canary?from=index-offcanvas -> 302 -> /c/index-offcanvas.openai.1796233166.59ced5a -> 200
 report: hits=2 forged=0 by_family={'openai': 2}
 traversal: ['openai->index-honeypot@0.0s', 'openai->index-offcanvas@0.0s']
 
@@ -80,9 +80,11 @@ the signal report (request only, nothing taken from the client)
 ------------------------------------------------------------------------
 unclassified  images=True  robots=False canary=True  gap=0.001s
               rendered assets and followed a link no person can see; contradicts itself
+              cookies 0/9 returned  conditional 0  lang None  HTTP/1.1
 openai        images=False robots=True  canary=False gap=Nones
               text only: parsed the HTML and never rendered it
-not derived from: ip, cookie, canvas, webgl, audio, fonts, keyboard, mouse, wifi, processes, ports
+              cookies 0/2 returned  conditional 0  lang None  HTTP/1.1
+not derived from: ip, canvas, webgl, audio, fonts, keyboard, mouse, wifi, processes, ports
 
 cross-signal consistency (headers only, nothing measured on the client)
 ------------------------------------------------------------------------
@@ -228,15 +230,15 @@ which is a small and shrinking population.
 ## The signal map
 
 The full list of browser fingerprinting signals, sorted by where each one
-actually comes from: [docs/signal-map.md](docs/signal-map.md). Of roughly 75
-signals, **22 arrive in the request you already receive, 45 need JavaScript on
+actually comes from: [docs/signal-map.md](docs/signal-map.md). Of 76
+signals, **23 arrive in the request you already receive, 49 need JavaScript on
 your page, and 4 are not reliably obtainable at all.**
 
-The 45 are the half everyone writes about. The 22 are the half that catches
+The 49 are the half everyone writes about. The 23 are the half that catches
 scrapers, because they are the client's own claims, and a client cannot stop
 contradicting itself without becoming, functionally, a browser.
 
-`consistency.py` implements twelve of those checks and `/signal` reports them:
+`consistency.py` implements 12 of those checks and `/signal` reports them:
 
 ```
 real Chrome      internally consistent
@@ -252,6 +254,12 @@ strangers, so an honest non-browser is never punished for being honest. If the
 job is to reject everything that is not a browser, that is the UA gate and it is
 already there. This is for the client that claims to be one.
 
+The numbers above are not counted by hand. `signals.py` holds all 76 entries, and
+`signals.py --json` dumps them; a test fails if the prose and the inventory
+disagree, and another fails if a signal is marked implemented while `/signal` has
+no field for it. That second test is the one that matters: an inventory that
+claims coverage it does not have is worse than no inventory.
+
 ## Holding them there
 
 The other half of the idea: hold the client long enough to learn something. You
@@ -265,6 +273,11 @@ what order, how fast.
 ```
 "hold": { "steps": [0,1,2,3,4,5], "in_order": true, "median_gap_s": 0.002, "reached_end": true }
 ```
+
+Note the probe's own row: `cookies 0/9 returned`. The probe is a script and does
+not keep state, so it drops every cookie it is offered. That is the signal
+working on the measurement tool itself, which is the only honest way to ship a
+detector.
 
 Jumping straight to the last page is visible (`in_order: false`), and so is a
 walk at metronome speed. Nothing is measured on the client. Only the order and
@@ -353,6 +366,8 @@ it off loopback.
 ## Layout
 
 ```
+signals.py                 the inventory: every signal on the list, its class, and
+                           whether this repo implements it
 server.py                  the tollbooth: UA classification, 402, tarpit, spider trap,
                            signed canary tokens at /canary and /c/<token>, and
                            /signal, which reports only what the request carried
@@ -361,6 +376,7 @@ site/index.html            the shop, with traps 1-6 inline and labelled
 site/price.png             the real price, as pixels
 site/robots.txt            disallows the trap, because a trap in robots.txt is abuse
 docs/the-line.md           the boundary between anti-scraping and recon, per signal
+docs/signal-map.md         every fingerprinting signal, sorted by provenance
 site/traps/                ten traps, isolated, each with its own verdict
 tests/test_traps.py        18 property tests
 tools/make_price_png.py    regenerates the price image

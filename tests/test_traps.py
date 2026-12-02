@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import consistency
 import http.client
+import pathlib
 import json
 import os
 import sys
@@ -16,6 +17,7 @@ ROOT = os.path.dirname(HERE)
 sys.path.insert(0, ROOT)
 
 import server  # noqa: E402
+import signals  # noqa: E402
 from probe import RenderedText, TextOnly  # noqa: E402
 
 SITE = os.path.join(ROOT, "site")
@@ -266,10 +268,13 @@ class SignalTests(unittest.TestCase):
 
     def test_signal_declares_what_it_never_touched(self):
         """The list of things not collected is a field, not a promise in prose."""
-        absent = json.loads(get("/signal")[1])["not_derived_from"]
-        for item in ("ip", "cookie", "canvas", "webgl", "keyboard", "mouse",
+        report = json.loads(get("/signal")[1])
+        for item in ("ip", "canvas", "webgl", "keyboard", "mouse",
                      "wifi", "processes", "ports"):
-            self.assertIn(item, absent)
+            self.assertIn(item, report["not_derived_from"])
+        # A cookie is now set, so "cookie" must not be listed as untouched.
+        self.assertNotIn("cookie", report["not_derived_from"])
+        self.assertFalse(report["cookie_policy"]["identifies"])
 
     def test_signal_is_built_only_from_the_request(self):
         data = json.loads(get("/signal")[1])
@@ -345,6 +350,64 @@ class HoldTests(unittest.TestCase):
         status, body = self.get("/hold/5")
         self.assertEqual(status, 200)
         self.assertIn("4.50", body)
+
+
+class InventoryTests(unittest.TestCase):
+    """The inventory is a spec, so the claims in it are checked against the code."""
+
+    def setUp(self):
+        self.srv = server.make_server(port=0, canary_secret="inventory")
+        threading.Thread(target=self.srv.serve_forever, daemon=True).start()
+        self.port = self.srv.server_address[1]
+
+    def tearDown(self):
+        self.srv.shutdown()
+        self.srv.server_close()
+
+    def profile(self) -> dict:
+        conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=5)
+        conn.request("GET", "/", headers={
+            "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+                          "AppleWebKit/537.36 Chrome/126.0.0.0 Safari/537.36",
+            "Accept-Language": "en-US,en;q=0.9",
+        })
+        conn.getresponse().read()
+        conn.close()
+        conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=5)
+        conn.request("GET", "/signal")
+        body = conn.getresponse().read().decode()
+        conn.close()
+        return json.loads(body)["clients"]["unclassified"]
+
+    def test_every_implemented_signal_is_really_reported(self):
+        """A signal marked implemented must have a field in /signal."""
+        prof = self.profile()
+        for sid, name, _g, _cls, done, key, _n in signals.SIGNALS:
+            if done:
+                self.assertIn(key, prof, f"{sid} ({name}) claims {key}, which /signal lacks")
+
+    def test_no_javascript_signal_is_marked_implemented(self):
+        """The guard against drift: nothing in the J column can creep in."""
+        for sid, name, _g, cls, done, _k, _n in signals.SIGNALS:
+            if done:
+                self.assertEqual(cls, signals.R, f"{sid} ({name}) is class {cls}")
+
+    def test_the_doc_counts_match_the_inventory(self):
+        """Hand-counted numbers drift. These are the file's numbers."""
+        counts = signals.counts()
+        self.assertIn(signals.doc_line(), pathlib.Path("docs/signal-map.md").read_text())
+        self.assertIn(f"**{counts['R']} arrive in the request",
+                      pathlib.Path("README.md").read_text())
+
+    def test_the_check_count_in_the_docs_matches_the_code(self):
+        stated = f"{len(consistency.CHECKS)} of those checks"
+        for path in ("README.md", "docs/signal-map.md"):
+            self.assertIn(stated, pathlib.Path(path).read_text(), f"{path} is stale")
+
+    def test_every_signal_has_a_stable_id(self):
+        ids = [s[0] for s in signals.SIGNALS]
+        self.assertEqual(len(ids), len(set(ids)), "duplicate signal id")
+        self.assertGreaterEqual(len(ids), 70)
 
 
 class TrapPropertyTests(unittest.TestCase):

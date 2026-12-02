@@ -1,5 +1,36 @@
 # Changelog
 
+## 0.5.0 - 2026-12-02
+
+**signals.py**, and the last of the request-side signals implemented.
+
+The list became the spec. `signals.py` holds all 76 signals with a class
+(request-side, JavaScript, unobtainable), a mechanism, and whether this repo
+actually reports it. `signals.py --json` dumps the inventory. The counts in the
+README and in docs/signal-map.md are now the file's counts, and a test fails if
+the prose drifts away from them.
+
+Four request-side signals that were documented but not built are now built:
+cookie echo (does the client return state it was given), conditional requests
+(If-None-Match, with ETags and 304s), Accept-Language, and request cadence
+(minimum, median, maximum gap, and the largest burst inside one second).
+
+Findings from the pre-push review, fixed in the same pass:
+
+- **`not_derived_from` still listed `cookie`** after the server started setting
+  one. The privacy declaration had become false in the same commit that made it
+  convenient. `cookie` is removed from that list and the cookie is declared
+  instead in a `cookie_policy` field that states its value carries no identifier.
+- **The docs claimed twelve consistency checks while the code had eleven.** The
+  rule set is now an enumerable `CHECKS` list, so the count is a fact about the
+  code, and a test asserts both documents quote the real number.
+- **`platform-architecture` was marked implemented with no rule behind it.** Added
+  an architecture check: x86 alongside a phone user agent is a contradiction.
+- **Three call sites built the client record by hand**, so adding a field meant
+  remembering all three. Replaced with `blank_signal()`.
+
+39 tests.
+
 ## 0.4.0 - 2026-12-02
 
 **docs/signal-map.md**, **consistency.py**, and **/hold**.

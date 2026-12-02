@@ -10,9 +10,9 @@ Three labels, and the middle one is the whole argument:
   anyone who cares, and a disclosure obligation in most jurisdictions.
 - **X** - not reliably obtainable in a browser at all, whatever the folklore says.
 
-Of the roughly 75 signals on the list: **22 are R, 45 are J, 4 are X.**
+Of the 76 signals on the list: **23 are R, 49 are J, 4 are X**.
 
-The 45 are the half everyone writes about. The 22 are the half that catches
+The 49 are the half everyone writes about. The 23 are the half that catches
 scrapers, because a bot cannot stop being a bot in the request stream without
 becoming, functionally, a browser.
 
@@ -154,12 +154,12 @@ told you more than a canvas hash ever would, because a canvas hash is a number
 you have to interpret and a contradiction is a sentence you can read. It is also
 free, lawful, and requires nothing of the visitor.
 
-`consistency.py` implements twelve of those checks and `/signal` reports them.
+`consistency.py` implements 12 of those checks and `/signal` reports them.
 It flags nothing on a real Chrome, flags nothing on `curl`, and catches a spoofed
 iPhone in three lines. That last part is the point: consistency finds liars, not
 strangers, so an honest non-browser is never punished for being honest.
 
-The 45 JavaScript signals are not in this repo. Not because they are hard, and
+The 49 JavaScript signals are not in this repo. Not because they are hard, and
 not because they do not work. Because they are covert collection from people who
 did not agree to it, they are spoofable by the clients worth catching, and the
-22 signals above already answer the question they were meant to answer.
+23 signals above already answer the question they were meant to answer.

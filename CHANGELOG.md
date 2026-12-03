@@ -1,5 +1,26 @@
 # Changelog
 
+## 0.8.0 - 2026-12-03
+
+**Cost in both directions.** `limits.py` adds request and byte budgets per
+client, minted keys with tiers, and a concurrency cap. `/signal` and
+`/toll/report` now take an operator key off loopback.
+
+The finding that motivated it: `/wall` served 547 KB per fetch with no cap and
+no concurrency limit, so the repo's own trap was the cheapest way to make it
+serve half a megabyte. Anonymous now gets 2 MB a minute, which is three wall
+fetches; the fourth is a 429 with `Retry-After`, and the summary stays free.
+
+Also fixed in this pass: the 429 writer was duplicated between the GET and POST
+paths and would have drifted, so both now share `too_many()`; the POST path had
+no concurrency cap at all; and `not_derived_from` still claimed the peer address
+was unused while the limiter keyed on it. It is now declared as a field
+(`rate_limit`) that says exactly what happens to it.
+
+Known gap, declared rather than fixed: the tarpit holds one thread per declared
+crawler and is not capped per client. It defaults to zero and should stay there
+on a public bind.
+
 ## 0.7.0 - 2026-12-03
 
 **The wall.** `wall.py` builds a 547 KB document of perfect HTML: 480 sections,

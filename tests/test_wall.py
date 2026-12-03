@@ -11,6 +11,7 @@ import unittest
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.dirname(HERE))
 
+import limits
 import server  # noqa: E402
 import wall  # noqa: E402
 from probe import TextOnly  # noqa: E402
@@ -57,7 +58,9 @@ class WallDocumentTests(unittest.TestCase):
 
 class WallRouteTests(unittest.TestCase):
     def setUp(self):
-        self.srv = server.make_server(port=0, canary_secret="wall-test")
+        self.srv = server.make_server(
+            port=0, canary_secret="wall-test", anonymous=limits.TIERS["operator"]
+        )
         threading.Thread(target=self.srv.serve_forever, daemon=True).start()
         self.port = self.srv.server_address[1]
 

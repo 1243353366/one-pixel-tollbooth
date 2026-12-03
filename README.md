@@ -324,6 +324,21 @@ On hiding it in a boring environment: the instinct is right and the object is
 wrong. A boring page is a good honeypot because it has no tells. Hide the bait,
 disclose the logging.
 
+## Cost, in both directions
+
+`limits.py` puts a request budget and a byte budget on every client, plus a
+concurrency cap on the server. Anonymous is 60 requests and 2 MB a minute, and
+`/wall` is 547 KB, so three fetches fit and the fourth gets a 429 with
+`Retry-After`. A minted key buys a larger budget; `/signal` and `/toll/report`
+take an operator key off loopback.
+
+The byte budget is the part that matters. Everyone caps the client and almost
+nobody caps the document, which made this repo's own trap the most efficient way
+to make it serve half a megabyte. Three fits, the fourth does not, and the
+summary is still free. [docs/the-economics.md](docs/the-economics.md) has the
+numbers and the gaps, including the tarpit, which is the one control still
+pointed at the operator.
+
 ## Perfect HTML, needlessly huge
 
 An earlier version of this project made the markup ugly on purpose. That was the
@@ -438,12 +453,15 @@ site/robots.txt            disallows the trap, because a trap in robots.txt is a
 docs/the-line.md           the boundary between anti-scraping and recon, per signal
 docs/signal-map.md         every fingerprinting signal, sorted by provenance
 docs/the-mirror.md         the reverse shell inversion, and where it stops
+docs/the-economics.md      what the client pays, and what you must cap
+limits.py                  tiers, byte budgets, keys, the concurrency cap
 docs/perfect-html.md       volume as friction, and the boundary that pays for it
 site/traps/                ten traps, isolated, each with its own verdict
 mirror.py                  the reverse of a reverse shell: listeners that make an
                            intruder describe itself, with a hash-chained log
 tests/test_traps.py        property tests for the traps and the signals
 tests/test_mirror.py       property tests for the mirror and its chain
+tests/test_limits.py       budgets, keys, and the operator's own caps
 tests/test_wall.py         the wall is perfect, huge, gated and instrumented
 wall.py                    the perfect document, its boundary and its audit
 tools/make_price_png.py    regenerates the price image

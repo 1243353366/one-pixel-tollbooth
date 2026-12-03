@@ -39,6 +39,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
 import consistency
+import limits
 import wall
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -198,7 +199,24 @@ class Tollbooth(BaseHTTPRequestHandler):
 
     # -- routing ---------------------------------------------------------
 
+    @property
+    def tier(self) -> limits.Tier:
+        return getattr(self, "_tier", None) or self.server.anonymous  # type: ignore[attr-defined]
+
+    @property
+    def who(self) -> str:
+        return getattr(self, "_who", "ip:" + str(self.client_address[0]))
+
     def do_GET(self) -> None:  # noqa: N802
+        if not self.server.slots.acquire(blocking=False):  # type: ignore[attr-defined]
+            self.serve_bytes(b"busy\n", "text/plain; charset=utf-8", status=503)
+            return
+        try:
+            self._route()
+        finally:
+            self.server.slots.release()  # type: ignore[attr-defined]
+
+    def _route(self) -> None:
         parsed = urlparse(self.path)
         path = parsed.path
         ua = self.headers.get("User-Agent", "")
@@ -206,6 +224,15 @@ class Tollbooth(BaseHTTPRequestHandler):
 
         self.family = family or "unclassified"
         self.extra_headers = {}
+
+        # Who is paying. A key names a client; without one, the peer address
+        # names it for the length of the window and nothing else.
+        presented = self.headers.get("X-Api-Key") or (
+            parse_qs(parsed.query).get("key", [None])[0]
+        )
+        keyed = self.server.keyring.lookup(presented)  # type: ignore[attr-defined]
+        self._tier = keyed or self.server.anonymous  # type: ignore[attr-defined]
+        self._who = presented if keyed else "ip:" + str(self.client_address[0])
         with self.server.lock:  # type: ignore[attr-defined]
             sig = self.server.signals.setdefault(  # type: ignore[attr-defined]
                 self.family, blank_signal()
@@ -292,8 +319,36 @@ class Tollbooth(BaseHTTPRequestHandler):
     def do_HEAD(self) -> None:  # noqa: N802
         self.do_GET()
 
+    def too_many(self, retry: float) -> None:
+        payload = b"slow down\n"
+        self.send_response(429)
+        self.send_header("Content-Type", "text/plain; charset=utf-8")
+        self.send_header("Content-Length", str(len(payload)))
+        self.send_header("Retry-After", str(int(retry) + 1))
+        self.send_header("X-RateLimit-Limit", str(self.tier.requests))
+        self.send_header("X-RateLimit-Remaining", "0")
+        self.send_header("X-Quota-Bytes-Remaining", "0")
+        self.end_headers()
+        if self.command != "HEAD":
+            self.wfile.write(payload)
+
     def do_POST(self) -> None:  # noqa: N802
         """The one POST in the repo, and it only opens a door."""
+        if not self.server.slots.acquire(blocking=False):  # type: ignore[attr-defined]
+            self.serve_bytes(b"busy\n", "text/plain; charset=utf-8", status=503)
+            return
+        try:
+            allowed, retry, _, _ = self.server.limiter.take(  # type: ignore[attr-defined]
+                self.who, self.tier, 0
+            )
+            if not allowed:
+                self.too_many(retry)
+                return
+            self._route_post()
+        finally:
+            self.server.slots.release()  # type: ignore[attr-defined]
+
+    def _route_post(self) -> None:
         if urlparse(self.path).path != "/wall/enter":
             self.serve_bytes(b"not found\n", "text/plain; charset=utf-8", status=404)
             return
@@ -345,12 +400,12 @@ class Tollbooth(BaseHTTPRequestHandler):
     def gate_reports(self) -> bool:
         """Both report endpoints expose your own visitor log. Keep them shut
         unless the server is on loopback or the operator opted in."""
-        if self.server.allow_reports:  # type: ignore[attr-defined]
+        if self.tier.name == "operator" or self.server.allow_reports:  # type: ignore[attr-defined]
             return True
         self.serve_bytes(
-            b"forbidden: reports are closed on a non-loopback bind\n",
+            b"forbidden: an operator key is required off loopback\n",
             "text/plain; charset=utf-8",
-            status=403,
+            status=401,
         )
         return False
 
@@ -463,6 +518,11 @@ class Tollbooth(BaseHTTPRequestHandler):
             # The cookie is declared rather than omitted. It carries no value
             # beyond its own presence, so it identifies nobody, and saying so in
             # a field is the difference between a claim and a promise.
+            "rate_limit": {
+                "identity": "api key, or the peer address held in memory for the window",
+                "written_to_disk": False,
+                "in_this_report": False,
+            },
             "cookie_policy": {
                 "name": "sb_seen",
                 "value": "1",
@@ -549,6 +609,18 @@ class Tollbooth(BaseHTTPRequestHandler):
         ctype: str = "text/html; charset=utf-8",
         status: int = 200,
     ) -> None:
+        # Charge before serving, not after. Recording usage after the fact lets
+        # a pipelining client overrun the budget faster than the counter moves.
+        if status < 400:
+            allowed, retry, req_left, byte_left = self.server.limiter.take(  # type: ignore[attr-defined]
+                self.who, self.tier, len(body)
+            )
+            if not allowed:
+                self.too_many(retry)
+                return
+        else:
+            req_left = byte_left = -1
+
         # Only served responses are recorded. A 402 means the client asked for
         # the asset and did not get it, so counting it as a fetch would make
         # /signal claim a bot rendered a page it never received.
@@ -566,6 +638,9 @@ class Tollbooth(BaseHTTPRequestHandler):
         self.send_response(status)
         self.send_header("Content-Type", ctype)
         self.send_header("Content-Length", str(len(body)))
+        self.send_header("X-RateLimit-Limit", str(self.tier.requests))
+        self.send_header("X-RateLimit-Remaining", str(req_left))
+        self.send_header("X-Quota-Bytes-Remaining", str(byte_left))
         self.send_header("ETag", etag)
         for name, value in getattr(self, "extra_headers", {}).items():
             self.send_header(name, value)
@@ -599,6 +674,9 @@ def make_server(
     tarpit: float = 0.0,
     canary_secret: str | None = None,
     allow_reports: bool | None = None,
+    operator_key: str | None = None,
+    anonymous: limits.Tier | None = None,
+    max_concurrent: int = 32,
 ) -> ThreadingHTTPServer:
     """Build a fully initialised server. Tests use this, so they cannot drift."""
     httpd = ThreadingHTTPServer((host, port), Tollbooth)
@@ -612,6 +690,12 @@ def make_server(
         allow_reports if allow_reports is not None else host in ("127.0.0.1", "localhost", "::1")
     )
     httpd.lock = threading.Lock()  # type: ignore[attr-defined]
+    httpd.keyring = limits.Keyring(operator_key)  # type: ignore[attr-defined]
+    httpd.limiter = limits.Limiter()  # type: ignore[attr-defined]
+    httpd.anonymous = anonymous or limits.TIERS["anonymous"]  # type: ignore[attr-defined]
+    # A 547 KB document served by an uncapped thread pool is a denial of service
+    # aimed at the operator. The cap is the operator's half of the economics.
+    httpd.slots = threading.BoundedSemaphore(max_concurrent)  # type: ignore[attr-defined]
     httpd.canary_secret = (  # type: ignore[attr-defined]
         canary_secret.encode() if canary_secret else secrets.token_bytes(32)
     )
@@ -633,14 +717,29 @@ def main() -> None:
                     help="seconds to hold each declared crawler (0 disables)")
     ap.add_argument("--canary-secret", default=None,
                     help="HMAC key for canary tokens (default: random per process)")
+    ap.add_argument("--operator-key", default=None,
+                    help="key that opens /signal and /toll/report from anywhere")
+    ap.add_argument("--max-concurrent", type=int, default=32,
+                    help="connections served at once (the operator's own cap)")
     args = ap.parse_args()
 
     if args.host not in ("127.0.0.1", "localhost", "::1"):
         print("warning: a public tarpit is a self-inflicted denial of service.")
         print("         it holds one thread per crawler for --tarpit seconds.\n")
 
-    httpd = make_server(args.host, args.port, args.tarpit, args.canary_secret)
+    operator_key = args.operator_key or ("op_" + secrets.token_urlsafe(18))
+    httpd = make_server(
+        args.host,
+        args.port,
+        args.tarpit,
+        args.canary_secret,
+        operator_key=operator_key,
+        max_concurrent=args.max_concurrent,
+    )
     print(f"tollbooth on http://{args.host}:{args.port}  (tarpit {args.tarpit}s)")
+    print(f"operator key  {operator_key}")
+    print(f"paid key      {httpd.keyring.mint('paid')}")
+    print("anonymous tier 60 requests and 2 MB per minute; the wall costs 547 KB.")
     try:
         httpd.serve_forever()
     except KeyboardInterrupt:

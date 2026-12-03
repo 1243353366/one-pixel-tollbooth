@@ -17,6 +17,7 @@ ROOT = os.path.dirname(HERE)
 sys.path.insert(0, ROOT)
 
 import server  # noqa: E402
+import limits  # noqa: E402
 import signals  # noqa: E402
 from probe import RenderedText, TextOnly  # noqa: E402
 
@@ -27,7 +28,9 @@ CRAWLER = "GPTBot/1.0"
 
 def setUpModule() -> None:
     global HTTPD, PORT
-    HTTPD = server.make_server(port=0, canary_secret="test-secret")
+    HTTPD = server.make_server(
+    port=0, canary_secret="test-secret", anonymous=limits.TIERS["operator"]
+)
     PORT = HTTPD.server_address[1]
     threading.Thread(target=HTTPD.serve_forever, daemon=True).start()
 
@@ -231,7 +234,7 @@ class SignalTests(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
-        cls.srv = server.make_server(port=0, canary_secret="signal-test")
+        cls.srv = server.make_server(port=0, canary_secret="signal-test", anonymous=limits.TIERS["operator"])
         threading.Thread(target=cls.srv.serve_forever, daemon=True).start()
         cls.port = cls.srv.server_address[1]
 
@@ -292,8 +295,10 @@ class SignalTests(unittest.TestCase):
         )
 
     def test_reports_are_closed_off_loopback(self):
-        """Exposing your own visitor log should take a deliberate flag."""
-        srv = server.make_server(port=0, allow_reports=False)
+        """Exposing your own visitor log should take a key, or a deliberate flag."""
+        srv = server.make_server(
+            port=0, allow_reports=False, anonymous=limits.TIERS["anonymous"]
+        )
         threading.Thread(target=srv.serve_forever, daemon=True).start()
         try:
             for path in ("/toll/report", "/signal"):
@@ -304,7 +309,7 @@ class SignalTests(unittest.TestCase):
                 resp = conn.getresponse()
                 resp.read()
                 conn.close()
-                self.assertEqual(resp.status, 403, f"{path} was readable")
+                self.assertEqual(resp.status, 401, f"{path} was readable without a key")
         finally:
             srv.shutdown()
             srv.server_close()
@@ -314,7 +319,7 @@ class HoldTests(unittest.TestCase):
     """A fresh server per test: a traversal record is meaningless if shared."""
 
     def setUp(self):
-        self.srv = server.make_server(port=0, canary_secret="hold-test")
+        self.srv = server.make_server(port=0, canary_secret="hold-test", anonymous=limits.TIERS["operator"])
         threading.Thread(target=self.srv.serve_forever, daemon=True).start()
         self.port = self.srv.server_address[1]
 
@@ -356,7 +361,7 @@ class InventoryTests(unittest.TestCase):
     """The inventory is a spec, so the claims in it are checked against the code."""
 
     def setUp(self):
-        self.srv = server.make_server(port=0, canary_secret="inventory")
+        self.srv = server.make_server(port=0, canary_secret="inventory", anonymous=limits.TIERS["operator"])
         threading.Thread(target=self.srv.serve_forever, daemon=True).start()
         self.port = self.srv.server_address[1]
 

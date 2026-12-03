@@ -39,6 +39,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
 import consistency
+import correlate
 import limits
 import wall
 
@@ -247,6 +248,13 @@ class Tollbooth(BaseHTTPRequestHandler):
                 self.extra_headers["Set-Cookie"] = "sb_seen=1; Path=/; SameSite=Lax"
             if self.headers.get("If-None-Match"):
                 sig["conditional"] += 1
+
+        # Aggregate correlation only: which stacks appear together, never which
+        # request belongs to which earlier one.
+        if not path.startswith(("/toll/report", "/signal")):
+            self.server.clusters.add(  # type: ignore[attr-defined]
+                correlate.signature(self.headers), self.family
+            )
 
         # Operator routes are governed by gate_reports() alone. Putting them
         # behind the UA gate meant a non-browser client got a 402 when reading
@@ -513,6 +521,8 @@ class Tollbooth(BaseHTTPRequestHandler):
             "clients": clients,
             "derived_from": ["request line", "headers and their order",
                              "path sequence", "timing between requests"],
+            "clusters": self.server.clusters.report(),  # type: ignore[attr-defined]
+            "correlation": correlate.DECLARATION,
             "not_derived_from": ["ip", "canvas", "webgl", "audio", "fonts",
                                  "keyboard", "mouse", "wifi", "processes", "ports"],
             # The cookie is declared rather than omitted. It carries no value
@@ -691,7 +701,8 @@ def make_server(
     )
     httpd.lock = threading.Lock()  # type: ignore[attr-defined]
     httpd.keyring = limits.Keyring(operator_key)  # type: ignore[attr-defined]
-    httpd.limiter = limits.Limiter()  # type: ignore[attr-defined]
+    httpd.limiter = limits.Limiter()
+    httpd.clusters = correlate.Clusterer()  # type: ignore[attr-defined]  # type: ignore[attr-defined]
     httpd.anonymous = anonymous or limits.TIERS["anonymous"]  # type: ignore[attr-defined]
     # A 547 KB document served by an uncapped thread pool is a denial of service
     # aimed at the operator. The cap is the operator's half of the economics.

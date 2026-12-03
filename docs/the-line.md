@@ -96,3 +96,32 @@ what is left is the liability without the permission.
 
 The repo stays on the observation side of the line. That is not a limitation of
 the technique. It is the technique.
+
+---
+
+## Correlation: two techniques wearing one sentence
+
+"The strongest fingerprints are fifty weak signals plus correlation" is true,
+and it describes two different things.
+
+| Technique | What it produces | Status |
+|---|---|---|
+| Contradiction within one request | this client is lying about being a phone | built, `consistency.py` |
+| Aggregate across a window | these forty requests share one stack | built, `correlate.py` |
+| Linkage across visits | this is the same person as last Tuesday | not built |
+
+The first two are statements about a request or about a population. Neither
+needs an identifier. The third is a persistent identifier assembled out of weak
+signals, which is what makes fingerprinting harmful and what the law treats as
+personal data.
+
+`correlate.py` keeps clusters in memory for a window and drops them when the
+window closes. A cluster carries a signature, a count, a family tally, an age
+and a verdict. No path, no address, no cookie, no per-client identifier, and a
+test pins that key set so it cannot quietly grow.
+
+The detail that decides which side of the line you are on is the signature. It
+uses header order and declared platform, cut coarse on purpose, and the language
+is truncated to its primary tag. The moment the signature includes a full
+locale, a screen size, or a rendered canvas, it stops describing software and
+starts describing a household.

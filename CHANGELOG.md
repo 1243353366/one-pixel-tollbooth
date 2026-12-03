@@ -1,5 +1,50 @@
 # Changelog
 
+## 0.16.0 - 2026-12-03
+
+**The operator's constraints, recorded and enforced.**
+
+The operator supplied seven operating constraints in his own framing —
+"Fingerprint this. Just carefully." — and this release writes them
+into the project and tests the testable ones:
+
+1. *Shared IPs, VPNs, proxies and CGNAT complicate attribution.*
+2. *Active Nmap scans — limit scanning to authorized systems.*
+3. *Honeypots — keep them isolated and non-executable.*
+4. *Canary tokens — avoid external callbacks that collect unauthorized information.*
+5. *Artificial response delays — bound duration and resource consumption.*
+6. *Synthetic admin interfaces — never connect them to real administrative functions.*
+7. *Traffic manipulation — don't redirect or interfere with third-party communications.*
+
+- **`docs/constraints.md`** records all seven, each with what in this
+  repo already enforces it. They are consistent with everything built
+  so far; nothing had to be removed, and one gap was real: the
+  attribution caveat did not yet travel with every report.
+- **Attribution caveats, enforced (constraint 1).** `/signal` now
+  carries an `attribution` field, the watcher report's caveat names
+  shared IPs, VPN exits, proxies and CGNAT explicitly, and
+  `mirror.py --report` prints the caveat. A fingerprint identifies
+  tooling and behaviour, never a person; reports are leads, not
+  conclusions. Tests assert the caveat in all three reports.
+- **Callbacks and the one redirect stay local (constraints 4, 7).**
+  The no-external-host assertion now covers every generated document
+  (both walls, the decoy schema, all honeyfiles), and a test asserts
+  the canary's 302 `Location` is a relative, on-server path — it is
+  the only redirect in the system.
+- **Delays (constraint 5).** A test pins the named bounds themselves:
+  tarpit 5s / 4 / 64 and default-off, mirror 30s / 8.
+- **Synthetic surface (constraints 3, 6).** Tests assert every decoy
+  schema path is a dead end under the off-loopback posture too, and
+  that the real operator routes refuse an anonymous client (401) when
+  reports are not opted in — the real routes are key-gated and are not
+  part of the synthetic surface. The mirror's never-answers-a-command
+  test already covers non-executability.
+- **Scanning (constraint 2).** Recorded as a standing rule: this repo
+  does not scan, its only mapping is the operator's own LAN, and
+  "limit to authorized systems" is not permission to add one.
+
+197 tests, up from 187.
+
 ## 0.15.0 - 2026-12-03
 
 **Honeyfiles, and quarantine — ours, on our host, preserve first.**

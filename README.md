@@ -493,6 +493,25 @@ chain — in which case the log's records are refused, not analysed. It
 is the checker idea applied to this repo: the findings are ours to fix,
 and they are the part of the report that matters most.
 
+The fingerprinting runs under seven operating constraints, supplied
+by the operator and recorded in full in
+[docs/constraints.md](docs/constraints.md): attribution is complicated
+by shared IPs, VPNs, proxies and CGNAT, so a fingerprint identifies
+tooling and behaviour, never a person, and every report carries that
+caveat as a field or a printed line; scanning is limited to authorized
+systems (this repo's only mapping is the operator's own LAN); honeypots
+stay isolated and non-executable; canary tokens avoid external
+callbacks — every callback lands on this server's own endpoint; delays
+are bounded in duration and resource consumption, by named constants;
+synthetic admin interfaces are never connected to real administrative
+functions (every decoy path answers 404, and the real operator routes
+are key-gated and not part of the synthetic surface); and third-party
+communications are never redirected or interfered with — the only
+redirect in the system is the canary's, and it stays on-server. The
+testable constraints are tested (`tests/test_constraints.py`), so the
+caveats cannot quietly drop out of a refactor. Fingerprint, just
+carefully — that is the operating instruction, and it is written down.
+
 Two more pieces follow from the same machinery, and their boundary is
 the whole point (0.15.0). **Honeyfiles** (`/files/…`) are documents of
 ours, planted on our own server — a credentials list, a backup
@@ -603,6 +622,8 @@ site/price.png             the real price, as pixels
 site/robots.txt            disallows the trap, because a trap in robots.txt is abuse
 docs/the-line.md           the boundary between anti-scraping and recon, per signal
 docs/your-lan.md           inventory your own LAN; segment the honeypot off it (0.11.0)
+docs/constraints.md        the seven operating constraints, in the operator's
+                           framing, each with what enforces it (0.16.0)
 docs/signal-map.md         every fingerprinting signal, sorted by provenance
 docs/the-mirror.md         the reverse shell inversion, and where it stops
 docs/the-economics.md      what the client pays, and what you must cap
@@ -649,6 +670,9 @@ honeyfiles.py              our documents, carrying canaries: credentials,
                            a backup manifest, an export, deploy notes (0.15.0)
 tests/test_honeyfiles.py   honeyfiles, and quarantine on our own host:
                            hash, chain, move, ask — never delete
+tests/test_constraints.py  the seven constraints, enforced where testable:
+                           caveats, local callbacks, bounded delays, a
+                           synthetic surface wired to nothing
 pyproject.toml             Python >= 3.11, no runtime dependencies, Pillow
                            as an optional tools extra
 Makefile                   make check runs the suite and the smoke run

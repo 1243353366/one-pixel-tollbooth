@@ -59,7 +59,9 @@ MAX_QUARANTINED = 100  # quarantine events kept in the report
 
 ATTRIBUTION = (
     "leads about origin and tooling, not identities and not verdicts: "
-    "a cluster is a shape in our own logs, and a shape is not a person"
+    "a cluster is a shape in our own logs, and a shape is not a person. "
+    "An origin address is an egress point — possibly a shared IP, a VPN "
+    "exit, a proxy, or a CGNAT address, possibly another victim's node"
 )
 
 _ACCESS_RE = re.compile(r'"(GET|HEAD|POST) ([^ ]+) [^"]*" (\d{3}) ')

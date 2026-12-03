@@ -757,6 +757,16 @@ class Tollbooth(BaseHTTPRequestHandler):
             clients[family] = profile
         return {
             "clients": clients,
+            # The attribution caveat, as a field, in the operator's own
+            # framing (docs/constraints.md, constraint 1): an origin is
+            # an egress point, and a fingerprint is tooling, not a person.
+            "attribution": (
+                "an origin address is an egress point — possibly a shared "
+                "IP, a VPN exit, a proxy, or a CGNAT address, possibly "
+                "another victim's node. These profiles identify tooling "
+                "and behaviour. They are leads, not conclusions, and "
+                "never identify a person."
+            ),
             "derived_from": ["request line", "headers and their order",
                              "path sequence", "timing between requests"],
             "clusters": self.server.clusters.report(),  # type: ignore[attr-defined]

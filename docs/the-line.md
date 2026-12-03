@@ -165,3 +165,21 @@ the topology that is yours — your own LAN — instead of a visitor's. What
 did not ship, and still does not: hidden third-party loggers, mouse /
 keyboard / process capture, port scans, and LAN enumeration of a visitor.
 "Your LAN is your business" stops at the edge of it.
+
+---
+
+## Addendum, 2026-12-03 (0.16.0): the operator's constraints
+
+The operator supplied seven operating constraints in his own framing —
+attribution is complicated by shared IPs, VPNs, proxies and CGNAT;
+scanning is limited to authorized systems; honeypots stay isolated and
+non-executable; canary tokens avoid external callbacks; delays are
+bounded in duration and resource use; synthetic admin interfaces are
+never wired to real functions; third-party communications are not
+redirected or interfered with. They are recorded in full in
+[constraints.md](constraints.md), each with what enforces it, and the
+testable ones are tested in `tests/test_constraints.py`. They do not
+move the line in this document. They describe, from the operator's
+side, exactly where this repo already stands relative to it — and they
+bind the fingerprinting work the way the line binds everything else:
+carefully, on our side, with the caveats travelling with the data.

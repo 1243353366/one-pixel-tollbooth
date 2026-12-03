@@ -33,7 +33,7 @@ CORE_FILES = ["server.py", "probe.py", "consistency.py", "signals.py",
               "tests/test_disclosed_canary_tarpit.py",
               "tests/test_session.py", "tests/test_wall2.py",
               "tests/test_schemas.py", "tests/test_watcher.py",
-              "tests/test_honeyfiles.py"]
+              "tests/test_honeyfiles.py", "tests/test_constraints.py"]
 
 
 def imports_of(relpath: str) -> set[str]:

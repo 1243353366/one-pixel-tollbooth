@@ -322,7 +322,13 @@ def report(path: str) -> int:
                 record = json.loads(line)
                 by_peer.setdefault(record["peer"], []).append(record)
 
-    print(f"{len(by_peer)} peers, {sum(len(v) for v in by_peer.values())} connections\n")
+    print(f"{len(by_peer)} peers, {sum(len(v) for v in by_peer.values())} connections")
+    # Constraint 1 (docs/constraints.md): a peer address is an egress
+    # point, not a person. The caveat prints with every report.
+    print("attribution: a peer address is an egress point — possibly a "
+          "shared IP, a VPN exit, a proxy, or a CGNAT address, possibly "
+          "another victim's node. These records identify tooling and "
+          "behaviour; they are leads, not conclusions.\n")
     for peer, records in sorted(by_peer.items(), key=lambda kv: -len(kv[1])):
         # Retry is a property of the peer, not of one connection: it is
         # visible here, in the aggregate, as a second connection.

@@ -38,6 +38,14 @@ its own, but a *sequence* of canary fires is: which hidden link was followed,
 in what order, and how long after first contact. Traversal order is far more
 identifying than a user agent string, and unlike a user agent it is not a field
 the client gets to write.</p>
+<h2>Disclosed, in 0.11.0</h2>
+<p>There are now two canaries. The hidden one above is bait; the logging it
+does is disclosed on the shop page itself, in <a href="/canary/disclosed">/canary/disclosed</a>,
+and on the landing page — slug, family, timestamp, dwell, and nothing else.
+No IP, no cookie, no referer, no fingerprint, no mouse, no ports, no
+commands, and nothing sent to a third party. A hidden link to a third-party
+logger would still be a hidden lure, whatever a README said about it, so
+the disclosed redirect stays on this server.</p>
 <h2>Where it stops being honest</h2>
 <p class="reveal">Attribution is weaker than it looks. A hit proves *some* client fetched a URL
 you planted. It does not prove which client, because user agents are self

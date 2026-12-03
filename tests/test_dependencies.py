@@ -17,15 +17,19 @@ import unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
-LOCAL = {"server", "probe", "consistency", "signals", "limits", "wall", "mirror"}
+LOCAL = {"server", "probe", "consistency", "signals", "limits", "wall",
+         "mirror", "correlate", "session", "wall2"}
 
 CORE_FILES = ["server.py", "probe.py", "consistency.py", "signals.py",
-              "limits.py", "wall.py", "mirror.py",
+              "limits.py", "wall.py", "mirror.py", "correlate.py",
+              "session.py", "wall2.py",
               "tests/test_traps.py", "tests/test_bounds.py",
               "tests/test_regression.py", "tests/test_oracle.py",
               "tests/test_pilot.py", "tests/test_smoke.py",
               "tests/test_limits.py", "tests/test_mirror.py",
-              "tests/test_wall.py"]
+              "tests/test_wall.py", "tests/test_correlate.py",
+              "tests/test_disclosed_canary_tarpit.py",
+              "tests/test_session.py", "tests/test_wall2.py"]
 
 
 def imports_of(relpath: str) -> set[str]:

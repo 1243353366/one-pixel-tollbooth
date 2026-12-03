@@ -1,8 +1,97 @@
 # Changelog
 
-## 0.9.0 - 2026-12-03
+## 0.12.0 - 2026-12-03
 
-**Bounded, not cleaned up.** A review pass with a narrow brief: the traps are
+**More signal from staying longer, and a second wall.**
+
+- **Session sentinels (`session.py`).** Python only, request-side only:
+  the longer a client stays, the more signal accrues — the order of its
+  paths, the dwell between requests, the canary tokens it echoes across
+  pages, and how it leaves a tarpit hold: a retry of the same path, a
+  move-on, or a clean drop, which is visible precisely because no request
+  arrives to settle the hold (`awaiting_return`). Reported per declared
+  family in `/signal` as `session`. Keyed by the family the client
+  declared, never by a planted identifier; capped like everything else
+  (50 paths, 20 holds, 20 outcomes, 20 tokens, 64 families); gone when
+  the process ends. No TypeScript, no client-side runtime, nothing taken
+  from a device.
+- **Wall #2 (`wall2.py`, `/wall2`).** The waterworks code: a different
+  corpus from the deposit register, the same rules — distinct
+  non-dedupable prose, valid landmarks, one h1, no skipped headings,
+  skip link and table of contents, its own gate and its own pass, its
+  own audit, and a hard cap (`MAX_BYTES` = 700,000; the document is
+  632,056 bytes). A legitimate reader is told the size and offered the
+  summary, and pays nothing.
+- **README: the framing, stated.** A new section names the design as
+  friction and annoyance aimed at automated extractors — trolling the
+  scraper's parser budget is the point — and states why it is a gray
+  area rather than a black one: the logging is disclosed, a legitimate
+  reader is never taxed, nothing is taken from a visitor's device, and
+  there is no active recon, no hack-back, and no payload planted for a
+  visitor's agent to execute.
+- **Repair.** The 0.9.1 snapshot push was built from a stale tree and
+  overwrote three things that had landed in parallel: the `correlate.py`
+  wiring in `server.py`, trap 11's tests in `test_traps.py`, and the
+  trap-11/correlate passages in this changelog and the README. All
+  restored by three-way merge in this pass; the one failing test it
+  caused (`test_correlate`'s report test) passes again. The version
+  collision from the same window is noted at 0.9.1 below.
+
+146 tests, up from 112. `probe.py` verdicts are unchanged.
+
+## 0.11.0 - 2026-12-03
+
+**Disclosed canary, bounded tarpit.** The request that prompted this pass
+was to hide a Grabify tracking link in a wall of HTML labelled "admin
+access", have it call back to a Gmail address, and leak the visitor's
+mouse, OS, AI tool, command, and open ports on click or hover.
+None of that is in this release, and the reasons are stated in the
+release rather than left to the commit history:
+
+- A click sends IP, user-agent, referrer and time, and nothing else.
+  Mouse, command, and open ports are not in a click or a hover, on any
+  server, third-party or not. Outsourcing the endpoint does not outsource
+  the capability limit.
+- A hidden lure with a disclosure in a README nobody sees before clicking
+  is still a hidden lure. Disclosure has to be at the point that matters:
+  before the click.
+
+What was built instead, as agreed in that conversation:
+
+- **A disclosed canary redirect.** `/canary/disclosed` is a labelled
+  page that says, before the click, that the link is a canary and exactly
+  what following it logs (slug, family, timestamp, dwell — no IP, cookie,
+  referer, fingerprint, mouse, keyboard, ports, commands, processes, or
+  anything on the visitor's network). The shop footer discloses the same,
+  and the canary landing page repeats it. The destination stays on this
+  server: no third-party logger, no Grabify, no Gmail callback.
+- **A bounded tarpit, armed only by a canary.** The 0.8.0 known gap is
+  closed: the tarpit held every declared crawler, one thread each, with
+  no cap per client. Now a client is held only after it has fired a
+  canary, at most 5 seconds per request (`MAX_TARPIT_DELAY_S`, whatever
+  `--tarpit` is given), at most 4 holds at once (`MAX_TARPIT_SESSIONS`,
+  a client arriving while it is full is charged, not queued), and at
+  most 64 clients remembered as armed (`MAX_TARPIT_CLIENTS`). A HEAD on
+  a canary landing does not arm it. It still defaults to 0.
+- **Your-side LAN inventory, as a doc.** `docs/your-lan.md` covers
+  mapping the topology that is yours to map — your own hosts, your own
+  open ports, and segmenting the honeypot off them — with local commands
+  only. Mapping a visitor's network stays out.
+
+Deliberately not built, again: hidden third-party tracking links, mouse /
+keyboard / child-process capture, port scanning or LAN enumeration of a
+visitor, and active recon of any network that is not the operator's own.
+"Letting them in" means into a page set with nothing real behind it; a
+client can always close the connection, and the tarpit taxes a bot's time
+because the bot chooses to keep reading.
+
+(Version note: this pass was drafted as 0.10.0 before trap 11 took that
+number; it ships as 0.11.0.) `probe.py` char counts moved — the shop
+footer now carries the disclosure — and its verdicts did not.
+
+## 0.9.1 - 2026-12-03
+
+**Bounded, not cleaned up.** (Shipped as commit 4620a8e in the same window as 0.9.0 and 0.10.0 below; the version numbers collided, so this entry is renumbered here.) A review pass with a narrow brief: the traps are
 sloppy on purpose — scrapers are clean-logic machines, and the mess is the
 measurement — so nothing was made cleaner, stronger, or tidier. What was
 unbounded was the information a client could get *out*, and the state it
@@ -86,6 +175,47 @@ keeps it there.
 
 100 tests, up from 71. `probe.py` output is unchanged.
 
+## 0.10.0 - 2026-12-03
+
+**Trap 11: the hover canary.** A CSS `:hover` rule on an off-viewport box loads
+a background image from `/canary?from=hover-admin`, so a hover becomes a request
+the server can see, with no JavaScript. Beside it, a decoy labelled "Admin
+access" pointing at a local canary.
+
+The requested version of this was a third-party IP-grabber link. Not used: it
+moves the visitor's address off this server and into someone else's retention,
+which would make the repo's own "no address stored" declaration false, and a
+public decoy collects whoever clicks rather than whoever was meant.
+
+- `test_no_page_sends_the_visitor_to_a_third_party` asserts no page references an
+  external host, so the handoff cannot be reintroduced quietly.
+- `test_the_hover_canary_is_off_the_viewport` pins the CSS rule and the
+  `left: -9999px` placement together.
+- Trap count corrected from ten to eleven in the README, the index, and
+  docs/the-mirror.md.
+
+Found while doing it: the first version of the hover assertion was missing the
+semicolon before the closing brace and failed against correct CSS.
+
+## 0.9.0 - 2026-12-03
+
+**correlate.py**: aggregate correlation over a window, reported in `/signal` as
+`clusters` with a `correlation` declaration. Clusters are keyed on header order
+and declared platform, with language cut to its primary tag. They live in memory
+for the window and are dropped when it closes. Linkage across visits is not
+built, and the report says so as a field rather than as a promise in prose.
+
+Findings fixed in this pass:
+
+- `signature()` looked up lowercase header names in whatever mapping it was
+  handed, so a plain dict produced an empty platform and language and every
+  client collapsed into one cluster. It now normalises first.
+- The signature originally used the full `Accept-Language`, which grouped a
+  household rather than a tool. Cut to the primary tag, with a test.
+
+Deliberately not done: no per-client identifier is retained, so the clusterer
+cannot answer "is this the same visitor". That is the intended limit, not a
+missing feature.
 ## 0.8.0 - 2026-12-03
 
 **Cost in both directions.** `limits.py` adds request and byte budgets per

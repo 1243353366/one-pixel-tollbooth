@@ -15,7 +15,7 @@ Two categories live here, and they are not interchangeable:
 
 usage:
     python3 server.py                 # http://127.0.0.1:8080
-    python3 server.py --tarpit 5      # hold declared crawlers for 5s
+    python3 server.py --tarpit 5      # hold canary-armed crawlers, max 5s each
     python3 server.py --port 9000
     python3 server.py --host 0.0.0.0  # read the warning in the README first
 """
@@ -39,8 +39,11 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
 import consistency
+import correlate
 import limits
+import session
 import wall
+import wall2
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 SITE = os.path.join(HERE, "site")
@@ -101,6 +104,9 @@ MAX_CANARY_HITS = 500        # report keeps the most recent hits only
 MAX_CANARY_TOKENS = 1000     # distinct tokens remembered for replay dedupe
 MAX_TALLY_PATHS = 200        # distinct 402 paths kept per family
 MAX_HOLD_STEPS = 200         # hold steps kept per client profile
+MAX_TARPIT_DELAY_S = 5.0     # one held request never costs more than this
+MAX_TARPIT_SESSIONS = 4      # held connections at once; the 5th is not held
+MAX_TARPIT_CLIENTS = 64      # distinct clients remembered as canary-armed
 
 
 def classify(ua: str) -> str | None:
@@ -194,7 +200,41 @@ def canary_landing(info: dict, dwell: float) -> bytes:
     <dt>client claimed</dt><dd>{info['family']}</dd>
     <dt>dwell</dt><dd>{dwell:.0f}s after first contact</dd>
   </dl>
-  <p>Nothing has been done to you. Nothing will be. This is a log line.</p>
+  <p>Logged, and only this: where the link was planted, what the client
+     claimed to be, the timestamp, and the dwell. Not logged: IP, cookie,
+     referer, fingerprint, mouse, keyboard, ports, commands, processes,
+     or anything on the visitor's network. Nothing has been done to you.
+     Nothing will be. This is a log line.</p>
+</body></html>
+""".encode()
+
+
+def disclosed_canary_page(slug: str) -> bytes:
+    """The labelled canary redirect.
+
+    This is the disclosed version of trap 10, and it is a different page
+    from the hidden canary links: it says, before the click, that the
+    link is a canary and exactly what following it logs. The destination
+    is this server's own landing page — no third-party logger, no
+    Grabify-style callback, no Gmail. A redirect to a third party would
+    still only carry what the click sends (IP, user-agent, referrer,
+    time); it cannot carry a mouse, a command, or an open port, and
+    hiding that destination would still be a hidden lure, README note
+    or not. So the disclosed redirect stays in-house.
+    """
+    return f"""<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>canary redirect — disclosed</title></head>
+<body>
+  <h1>Canary redirect — disclosed</h1>
+  <p>This link is a canary. It is labelled as one, here, before you click it.</p>
+  <p>Following it logs only: where the link was planted ({slug}), what your
+     client claimed to be, the timestamp, and how long after first contact
+     you followed it. It does not log your IP, cookie, referer, fingerprint,
+     mouse, keyboard, ports, commands, child processes, or anything on your
+     network. It sends nothing to a third party. The destination is this
+     server's own canary landing page.</p>
+  <p><a href="/canary?from={slug}">Continue to the canary landing page — this click will be logged as above</a></p>
+  <p><a href="/">Back to the shop</a></p>
 </body></html>
 """.encode()
 
@@ -248,6 +288,14 @@ class Tollbooth(BaseHTTPRequestHandler):
         # (the limiter in serve_bytes still charges for the request itself).
         mutating = self.command != "HEAD"
 
+        # The session sentinel: the longer a client stays, the more
+        # request-side signal accrues — path order, dwell, tarpit exits.
+        # It observes this request before anything is served, so a request
+        # that follows a tarpit hold settles that hold's exit behaviour.
+        # The operator's own report reads are not session signal.
+        if mutating and path not in ("/toll/report", "/signal"):
+            self.server.sessions.observe(self.family, path, time.time())  # type: ignore[attr-defined]
+
         # Who is paying. A key names a client; without one, the peer address
         # names it for the length of the window and nothing else.
         presented = self.headers.get("X-Api-Key") or (
@@ -275,6 +323,13 @@ class Tollbooth(BaseHTTPRequestHandler):
             if self.headers.get("If-None-Match") and mutating:
                 sig["conditional"] += 1
 
+        # Aggregate correlation only: which stacks appear together, never which
+        # request belongs to which earlier one.
+        if not path.startswith(("/toll/report", "/signal")):
+            self.server.clusters.add(  # type: ignore[attr-defined]
+                correlate.signature(self.headers), self.family
+            )
+
         # Operator routes are governed by gate_reports() alone. Putting them
         # behind the UA gate meant a non-browser client got a 402 when reading
         # your own log, which is the wrong control in the wrong place.
@@ -288,6 +343,14 @@ class Tollbooth(BaseHTTPRequestHandler):
             if self.gate_reports():
                 self.serve_bytes(json.dumps(self.signals(), indent=2).encode(),
                                  "application/json")
+            return
+
+        # The disclosed canary is a labelled page, not a hidden link: it
+        # states the logging before the click, so it is handled before the
+        # 402 gate like the canary itself.
+        if path == "/canary/disclosed":
+            slug = clean_slug(parse_qs(parsed.query).get("from", ["index-honeypot"])[0])
+            self.serve_bytes(disclosed_canary_page(slug))
             return
 
         # The canary must be reachable by crawlers, so it is handled before the
@@ -304,8 +367,13 @@ class Tollbooth(BaseHTTPRequestHandler):
         # catch a robot ignoring a rule it was never allowed to read.
         if family and path != "/robots.txt" and not path.startswith("/static/"):
             self.count(family, path)
-            if self.server.tarpit:  # type: ignore[attr-defined]
-                time.sleep(self.server.tarpit)  # type: ignore[attr-defined]
+            # Bounded tarpit, and only for a client that already fired a
+            # canary. An unarmed crawler is charged (402) and not held:
+            # holding every declared crawler was the self-DoS in 0.8.0,
+            # one thread per crawler with no cap per client. Arming is
+            # per limiter identity (key, or peer address held in memory
+            # for the window) — the same name the limiter already uses.
+            self.hold_in_tarpit()
             self.send_response(402)
             self.send_header("Content-Type", "text/html; charset=utf-8")
             self.send_header("X-Content-Type-Options", "nosniff")
@@ -338,6 +406,20 @@ class Tollbooth(BaseHTTPRequestHandler):
                 self.serve_bytes(wall.document().encode())
                 return
             self.serve_bytes(wall.gate().encode())
+            return
+
+        # The second wall. A different corpus (the waterworks code, not
+        # the deposit register), the same rules: boundary first, summary
+        # free, size capped in wall2.MAX_BYTES, and a pass of its own so
+        # consenting to one wall does not open the other.
+        if path == "/wall2":
+            if parse_qs(parsed.query).get("view", [""])[0] == "summary":
+                self.serve_bytes(wall2.summary().encode())
+                return
+            if "wall2_pass=1" in self.headers.get("Cookie", ""):
+                self.serve_bytes(wall2.document().encode())
+                return
+            self.serve_bytes(wall2.gate().encode())
             return
 
         if path == "/archive":
@@ -380,19 +462,52 @@ class Tollbooth(BaseHTTPRequestHandler):
             self.server.slots.release()  # type: ignore[attr-defined]
 
     def _route_post(self) -> None:
-        if urlparse(self.path).path != "/wall/enter":
+        post_path = urlparse(self.path).path
+        if post_path not in ("/wall/enter", "/wall2/enter"):
             self.serve_bytes(b"not found\n", "text/plain; charset=utf-8", status=404)
             return
         length = int(self.headers.get("Content-Length") or 0)
         if length:
             self.rfile.read(min(length, 4096))  # drained, never parsed
+        second = post_path.startswith("/wall2")
         self.send_response(303)
-        self.send_header("Location", "/wall")
-        self.send_header("Set-Cookie", "wall_pass=1; Path=/wall; SameSite=Lax; Max-Age=600")
+        self.send_header("Location", "/wall2" if second else "/wall")
+        self.send_header(
+            "Set-Cookie",
+            "wall2_pass=1; Path=/wall2; SameSite=Lax; Max-Age=600" if second
+            else "wall_pass=1; Path=/wall; SameSite=Lax; Max-Age=600",
+        )
         self.send_header("Content-Length", "0")
         self.end_headers()
 
     # -- canary ----------------------------------------------------------
+
+    def hold_in_tarpit(self) -> bool:
+        """Hold this request, bounded, or not at all. Returns True if held.
+
+        Three bounds, all visible: only a canary-armed client is held, one
+        hold is at most MAX_TARPIT_DELAY_S no matter what --tarpit was
+        given, and at most MAX_TARPIT_SESSIONS holds run at once — a
+        client arriving while the tarpit is full is charged, not queued.
+        """
+        delay = min(self.server.tarpit, MAX_TARPIT_DELAY_S)  # type: ignore[attr-defined]
+        if not delay:
+            return False
+        with self.server.lock:  # type: ignore[attr-defined]
+            if self._who not in self.server.tarpit_armed:  # type: ignore[attr-defined]
+                return False
+        if not self.server.tarpit_slots.acquire(blocking=False):  # type: ignore[attr-defined]
+            return False
+        try:
+            time.sleep(delay)
+        finally:
+            self.server.tarpit_slots.release()  # type: ignore[attr-defined]
+        # The hold happened; how the client leaves it is session signal,
+        # settled by its next request (or by its absence).
+        self.server.sessions.note_hold(  # type: ignore[attr-defined]
+            self.family, urlparse(self.path).path, time.time(), delay
+        )
+        return True
 
     def serve_canary(self, query: str, family: str | None) -> None:
         """Hand out a token that encodes where it was planted and who asked."""
@@ -417,12 +532,22 @@ class Tollbooth(BaseHTTPRequestHandler):
                 family or "human", now
             )
             dwell = now - first
+            # A canary hit arms the tarpit for this client — and only this
+            # client. The tarpit never fires on a client that has not
+            # followed a hidden link, and arming is capped like every
+            # other collection a request can grow.
+            if self.command != "HEAD":
+                armed: dict = self.server.tarpit_armed  # type: ignore[attr-defined]
+                armed[self._who] = now
+                while len(armed) > MAX_TARPIT_CLIENTS:
+                    armed.pop(next(iter(armed)))
             # One token, one hit. A token is a stateless URL, so without
             # dedupe anyone holding a single leaked token could replay it
             # forever and manufacture a traversal that never happened.
             # The landing page is still served; only the record is bounded.
             seen: dict = self.server.canary_seen  # type: ignore[attr-defined]
             if self.command != "HEAD" and token not in seen:
+                self.server.sessions.note_token(info["family"], info["slug"])  # type: ignore[attr-defined]
                 seen[token] = None
                 while len(seen) > MAX_CANARY_TOKENS:
                     seen.pop(next(iter(seen)))
@@ -554,6 +679,9 @@ class Tollbooth(BaseHTTPRequestHandler):
                 "paths": paths[:12],
                 "contradictions": sorted(sig["contradictions"]),
                 "hold": self.hold_summary(sig["hold"]),
+                # Accrued over the session, all of it sent by the client:
+                # path order, tokens echoed across pages, tarpit exits.
+                "session": self.server.sessions.summary(family),  # type: ignore[attr-defined]
             }
             profile["verdict"] = self.judge(profile)
             if profile["contradictions"]:
@@ -563,6 +691,8 @@ class Tollbooth(BaseHTTPRequestHandler):
             "clients": clients,
             "derived_from": ["request line", "headers and their order",
                              "path sequence", "timing between requests"],
+            "clusters": self.server.clusters.report(),  # type: ignore[attr-defined]
+            "correlation": correlate.DECLARATION,
             "not_derived_from": ["ip", "canvas", "webgl", "audio", "fonts",
                                  "keyboard", "mouse", "wifi", "processes", "ports"],
             # The cookie is declared rather than omitted. It carries no value
@@ -747,6 +877,8 @@ def make_server(
     httpd.tally = {}  # type: ignore[attr-defined]
     httpd.canary_hits = []  # type: ignore[attr-defined]
     httpd.canary_seen = {}  # type: ignore[attr-defined]
+    httpd.tarpit_armed = {}  # type: ignore[attr-defined]
+    httpd.tarpit_slots = threading.BoundedSemaphore(MAX_TARPIT_SESSIONS)  # type: ignore[attr-defined]
     httpd.first_seen = {}  # type: ignore[attr-defined]
     httpd.forged = 0  # type: ignore[attr-defined]
     httpd.signals = {}  # type: ignore[attr-defined]
@@ -755,7 +887,9 @@ def make_server(
     )
     httpd.lock = threading.Lock()  # type: ignore[attr-defined]
     httpd.keyring = limits.Keyring(operator_key)  # type: ignore[attr-defined]
-    httpd.limiter = limits.Limiter()  # type: ignore[attr-defined]
+    httpd.limiter = limits.Limiter()
+    httpd.clusters = correlate.Clusterer()  # type: ignore[attr-defined]
+    httpd.sessions = session.SessionLog()  # type: ignore[attr-defined]
     httpd.anonymous = anonymous or limits.TIERS["anonymous"]  # type: ignore[attr-defined]
     # A 547 KB document served by an uncapped thread pool is a denial of service
     # aimed at the operator. The cap is the operator's half of the economics.
@@ -778,7 +912,8 @@ def main() -> None:
     ap.add_argument("--host", default="127.0.0.1")
     ap.add_argument("--port", type=int, default=8080)
     ap.add_argument("--tarpit", type=float, default=0.0,
-                    help="seconds to hold each declared crawler (0 disables)")
+                    help="seconds to hold each canary-armed declared crawler "
+                         "(0 disables; one hold is capped at 5s, 4 holds at once)")
     ap.add_argument("--canary-secret", default=None,
                     help="HMAC key for canary tokens (default: random per process)")
     ap.add_argument("--operator-key", default=None,

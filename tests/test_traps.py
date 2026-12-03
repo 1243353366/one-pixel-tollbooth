@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import http.client
 import pathlib
+import re
 import json
 import os
 import sys
@@ -425,6 +426,29 @@ class TrapPropertyTests(unittest.TestCase):
     def setUp(self):
         with open(os.path.join(SITE, "index.html"), encoding="utf-8") as fh:
             self.html = fh.read()
+
+    def test_the_hover_canary_is_off_the_viewport(self):
+        """A hover is a background-image load, and it has to be unreachable."""
+        page = pathlib.Path("site/index.html").read_text()
+        self.assertIn('.offcanvas:hover { background-image: url("/canary?from=hover-admin"); }', page)
+        self.assertIn("left: -9999px", page)
+        self.assertIn('href="/canary?from=click-admin">Admin access', page)
+
+    def test_no_page_sends_the_visitor_to_a_third_party(self):
+        """An IP grabber would move the record off this server and out of reach."""
+        pages = [pathlib.Path(p).read_text() for p in (
+            "site/index.html", "site/traps/index.html", "site/traps/01-one-pixel.html")]
+        pages += [server.wall.gate(), server.wall.summary()]
+        for page in pages:
+            self.assertNotIn("grabify", page.lower())
+            external = re.findall(r"(?:href|src)=[\"'](https?://[^\"']+)", page)
+            self.assertEqual(external, [], f"page calls out to {external}")
+
+    def test_following_the_admin_decoy_is_recorded_locally(self):
+        _, headers, _ = get_raw("/canary?from=click-admin", BROWSER)
+        get_raw(headers["Location"], BROWSER)
+        canary = json.loads(get("/toll/report")[1])["canary"]
+        self.assertIn("click-admin", canary["by_slug"])
 
     def test_price_has_no_text_node(self):
         """The working trap: the real price exists only as pixels."""

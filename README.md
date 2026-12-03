@@ -16,7 +16,7 @@ python3 -m unittest discover -s tests
 make check                 # the full suite, plus a standalone smoke run
 ```
 
-Ten traps, no dependencies, standard library plus Pillow for one PNG.
+Eleven traps, no dependencies, standard library plus Pillow for one PNG.
 That claim is declared in `pyproject.toml` (Python ≥ 3.11, Pillow confined
 to an optional `tools` extra) and enforced by `tests/test_dependencies.py`,
 which scans the imports — it used to be a sentence, and sentences drift.
@@ -51,8 +51,8 @@ true price on the page: 4.50
 
 what each extractor class receives
 ------------------------------------------------------------------------
-A  text_only       649 chars   true price: False   decoys: ['0.00', '0.01', '99.00']
-B  rendered_text   460 chars   true price: False   decoys: ['0.00', '99.00']
+A  text_only       665 chars   true price: False   decoys: ['0.00', '0.01', '99.00']
+B  rendered_text   476 chars   true price: False   decoys: ['0.00', '99.00']
 C  price_regex       3 hits    true price: False   decoys: ['0.00', '0.01', '99.00']
 D  jsonld        price= 0.01      true price: False   decoys: ['0.01']
 E  vision        not run   true price: unmeasured here (OCR would read the PNG)
@@ -73,18 +73,19 @@ any 404: False
 the canary
 ------------------------------------------------------------------------
 links a person can click:    3
-links in the raw HTML:       5
-planted where nobody looks:  ['/canary?from=index-honeypot', '/canary?from=index-offcanvas']
-  /canary?from=index-honeypot -> 302 -> /c/index-honeypot.openai.1796233166.85b2b218 -> 200
-  /canary?from=index-offcanvas -> 302 -> /c/index-offcanvas.openai.1796233166.59ced5a -> 200
-report: hits=2 forged=0 by_family={'openai': 2}
-traversal: ['openai->index-honeypot@0.0s', 'openai->index-offcanvas@0.0s']
+links in the raw HTML:       6
+planted where nobody looks:  ['/canary?from=index-honeypot', '/canary?from=index-offcanvas', '/canary?from=click-admin']
+  /canary?from=index-honeypot -> 302 -> /c/index-honeypot.openai.1796321721.f3e472f4 -> 200
+  /canary?from=index-offcanvas -> 302 -> /c/index-offcanvas.openai.1796321721.d42284c -> 200
+  /canary?from=click-admin -> 302 -> /c/click-admin.openai.1796321721.788f9f334e8 -> 200
+report: hits=3 forged=0 by_family={'openai': 3}
+traversal: ['openai->index-honeypot@0.0s', 'openai->index-offcanvas@0.0s', 'openai->click-admin@0.0s']
 
 the signal report (request only, nothing taken from the client)
 ------------------------------------------------------------------------
-unclassified  images=True  robots=False canary=True  gap=0.001s
+unclassified  images=True  robots=False canary=True  gap=0.002s
               rendered assets and followed a link no person can see; contradicts itself
-              cookies 0/9 returned  conditional 0  lang None  HTTP/1.1
+              cookies 0/11 returned  conditional 0  lang None  HTTP/1.1
 openai        images=False robots=True  canary=False gap=Nones
               text only: parsed the HTML and never rendered it
               cookies 0/2 returned  conditional 0  lang None  HTTP/1.1
@@ -126,7 +127,7 @@ the text layer, and the text layer was never only for scrapers.
 | 6 | off-canvas decoy | tag-stripping LLM pipelines | geometry checks | works, ugly |
 | 7 | endless archive | crawl budgets | robots.txt | **works, cheapest** |
 | 8 | 402 tollbooth | declared crawlers | `-A "Mozilla/5.0"` | theatre |
-| 9 | tarpit | sequential crawlers | parallelism | self-DoS |
+| 9 | tarpit | sequential crawlers | parallelism | bounded, canary-armed (0.11.0) |
 | 10 | canary redirect | nothing, it is a sensor | clients that follow no links | **the only one you can act on** |
 
 Three things fall out of that table.
@@ -223,6 +224,28 @@ And the token in the URL is a tracking identifier, which has its own regime,
 GDPR and ePrivacy included. So this server stores slug, family, timestamp and
 dwell, and `/toll/report` declares that in a `stored` / `not_stored` field rather
 than a paragraph of good intentions, with a test asserting it.
+
+**Disclosed, in 0.11.0.** The hidden canary is bait, and hiding the bait is
+fine — hiding the logging is not. `/canary/disclosed` is a labelled page
+that says, before the click, that the link is a canary and exactly what
+following it logs, and the shop's footer says the same. The landing page
+says it again. The destination stays on this server: no third-party
+logger, no Grabify-style callback, no Gmail. A redirect to a third party
+would still only carry what a click sends — IP, user-agent, referrer,
+time — it cannot carry a mouse, a command, or an open port, and hiding
+that destination would still be a hidden lure, whatever a README said
+about it. The disclosed redirect is the version of the idea that
+survives that test.
+
+**Bounded tarpit, in 0.11.0.** The tarpit now only holds a client that
+has already fired a canary, at most 5 seconds per request no matter what
+`--tarpit` is given, at most 4 holds at once, and at most 64 clients
+remembered as armed. A client arriving while the tarpit is full is
+charged (402) and not queued. It still defaults to 0. The 0.8.0 known
+gap — one thread per declared crawler, no cap per client — is closed,
+and [docs/your-lan.md](docs/your-lan.md) covers the other half of that
+request: inventory *your own* LAN and segment the honeypot off it,
+instead of mapping a visitor's network, which stays out.
 
 **The part that does not survive contact.** "The longer they are confused, the
 more recon you get" only holds if something is keeping them confused, and that
@@ -340,8 +363,19 @@ The byte budget is the part that matters. Everyone caps the client and almost
 nobody caps the document, which made this repo's own trap the most efficient way
 to make it serve half a megabyte. Three fits, the fourth does not, and the
 summary is still free. [docs/the-economics.md](docs/the-economics.md) has the
-numbers and the gaps, including the tarpit, which is the one control still
-pointed at the operator.
+numbers and the gaps. The tarpit, the one control that was still pointed at
+the operator in 0.8.0, is now bounded in 0.11.0: canary-armed clients only,
+5 seconds per hold, 4 holds at once.
+
+## Correlation, and the line inside it
+
+Fifty weak signals plus correlation is the real fingerprint, and it names two
+techniques. `consistency.py` catches one request contradicting itself.
+`correlate.py` reports that a stream of requests shares one header stack, in
+memory, for a window, then drops it. What neither does is decide that this visit
+is the same person as the last one, because that is a persistent identifier made
+of weak signals and it is the part that does the harm.
+[docs/the-line.md](docs/the-line.md) has the table.
 
 ## Perfect HTML, needlessly huge
 
@@ -366,6 +400,47 @@ person and a program.
 section or a missing canary, so the document cannot quietly decay into the slop
 it replaced. [docs/perfect-html.md](docs/perfect-html.md) has the reasoning and
 what the gate does not protect you from.
+
+`/wall2` is the second wall, on the same rules and a different shelf: the
+borough waterworks code instead of the deposit register, 590 clauses, about
+632 KB, capped in code at `wall2.MAX_BYTES` so the wall itself can never
+become the unbounded thing. It has its own gate and its own pass; consenting
+to one wall does not open the other.
+
+## Friction, honestly: the trolling is the point, and it is aimed
+
+Call this what it is. Decoy menus, a tarpit, canaries, two walls of
+needlessly perfect prose: this is friction and annoyance aimed at automated
+extractors, and the annoyance is deliberate. A scraper's budget — its
+tokens, its crawl window, its parser's patience — is the target, and
+wasting it is the mechanism, not a side effect. Trolling the scraper is
+the point.
+
+It is a gray area, and it stays gray rather than black *because of the
+bounds*, not because of the intention:
+
+- **The logging is disclosed.** The bait is hidden; the logging is not.
+  The shop footer says what is recorded, `/canary/disclosed` labels the
+  canary before the click, and the landing page repeats what was stored.
+- **A legitimate reader is never taxed.** Nothing here is bilateral: a
+  person gets the summary free, the size stated before the wall, and the
+  same copy a crawler is offered. Annoying a human reader is a failure
+  of this design, not a goal of it.
+- **Nothing is taken from a visitor's device.** Every signal in the
+  report was sent in the client's own requests. No mouse, no typing
+  cadence, no processes, no ports, no LAN.
+- **No active recon, no hack-back, no payloads.** Nothing here connects
+  back, plants a command for a visitor's agent to execute, or aims
+  resource exhaustion at client hardware. The costs land on a budget
+  the client chose to spend, reading pages it chose to fetch, and a
+  client can always close the connection.
+
+That is also what the session sentinels in `session.py` obey (0.12.0):
+the longer a client stays, the more *request-side* signal accrues — the
+order of its paths, the dwell between them, the canary tokens it echoes
+across pages, and how it leaves a tarpit hold (a retry, a move-on, or a
+clean drop that settles nothing). All of it is reported in `/signal`,
+all of it is capped, and none of it follows anyone across visits.
 
 ## The mirror: the reverse of a reverse shell
 
@@ -455,27 +530,39 @@ site/index.html            the shop, with traps 1-6 inline and labelled
 site/price.png             the real price, as pixels
 site/robots.txt            disallows the trap, because a trap in robots.txt is abuse
 docs/the-line.md           the boundary between anti-scraping and recon, per signal
+docs/your-lan.md           inventory your own LAN; segment the honeypot off it (0.11.0)
 docs/signal-map.md         every fingerprinting signal, sorted by provenance
 docs/the-mirror.md         the reverse shell inversion, and where it stops
 docs/the-economics.md      what the client pays, and what you must cap
+correlate.py               aggregate clustering over a window, and no linkage
 limits.py                  tiers, byte budgets, keys, the concurrency cap
 docs/perfect-html.md       volume as friction, and the boundary that pays for it
-site/traps/                ten traps, isolated, each with its own verdict
+site/traps/                eleven traps, isolated, each with its own verdict
 mirror.py                  the reverse of a reverse shell: listeners that make an
                            intruder describe itself, with a hash-chained log
 tests/test_traps.py        property tests for the traps and the signals
 tests/test_mirror.py       property tests for the mirror and its chain
 tests/test_limits.py       budgets, keys, and the operator's own caps
+tests/test_correlate.py    clustering stays aggregate, and the window expires
 tests/test_wall.py         the wall is perfect, huge, gated and instrumented
 tests/test_bounds.py       what a client can get out, and what state it can
                            make the server keep (0.9.0)
+tests/test_disclosed_canary_tarpit.py
+                           the disclosed canary redirect and the bounded,
+                           canary-armed tarpit (0.11.0)
 tests/test_regression.py   golden baselines for the published behaviour
 tests/test_oracle.py       seeded random inputs against design properties,
                            plus a canary-token mutation sweep
 tests/test_pilot.py        one small, complete run, judged on acceptance
 tests/test_smoke.py        does it start, does it answer (also smoke_run.py)
 tests/test_dependencies.py the no-dependencies claim, scanned not asserted
+tests/test_session.py      signal that accrues while a client stays (0.12.0)
+tests/test_wall2.py        the second wall: different corpus, same rules (0.12.0)
 wall.py                    the perfect document, its boundary and its audit
+wall2.py                   the second wall: the waterworks code, capped at
+                           700,000 bytes in code, its own gate and pass
+session.py                 session sentinels: path order, tokens echoed and
+                           tarpit exits, accrued per declared family, capped
 pyproject.toml             Python >= 3.11, no runtime dependencies, Pillow
                            as an optional tools extra
 Makefile                   make check runs the suite and the smoke run

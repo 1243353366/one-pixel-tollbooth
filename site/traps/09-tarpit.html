@@ -9,8 +9,17 @@
 <p>Do not answer quickly. Hold the connection, one byte at a time, for as long as
 the other side will wait. Their timeout is a budget. Yours is a thread.</p>
 <h2>Try it</h2>
-<p class="reveal">python3 server.py --tarpit 30
-curl -A "python-requests/2.31" http://127.0.0.1:8080/     # waits 30s</p>
+<p class="reveal">python3 server.py --tarpit 5
+# first follow a canary, then ask as a declared crawler:
+curl -A "GPTBot/1.0" http://127.0.0.1:8080/     # waits up to 5s, only then</p>
+<h2>Bounded, in 0.11.0 — and only after a canary</h2>
+<p class="reveal">The 0.8.0 tarpit held every declared crawler, one thread each, with no cap
+per client. That is a self-DoS with a flag on it. The bounded version holds
+only a client that has already fired a canary, at most 5 seconds per request
+no matter what --tarpit is given, at most 4 holds at once, and at most 64
+clients remembered as armed. A client arriving while the tarpit is full is
+charged (402) and not queued. It still defaults to 0, and it should stay 0
+on a public bind.</p>
 <h2>Why it is off by default</h2>
 <p class="reveal">Every held connection is a thread you cannot serve a real visitor with.
 A crawler with 200 parallel workers and a 60s timeout costs you 200 threads
@@ -19,12 +28,13 @@ and costs them 200 seconds of wall clock that they paid for either way.
 The asymmetry only works if holding is cheap for you and expensive for them.
 On a threaded server with a small thread pool, it is expensive for both, and
 you have built the denial of service that the crawler was going to build for
-you for free.</p>
+you for free. The bounds above make it survivable, not free.</p>
 <h2>Verdict</h2>
 <p>Defeats: sequential crawlers with long timeouts, and anything that retries.
 Loses to: parallelism, short timeouts, and connection limits, all of which a
 serious extractor already has.
 Costs you: threads, and a public tarpit is a self-DoS. This repo defaults it
-to zero for that reason.</p>
+to zero for that reason. The canary that arms it is disclosed at
+<a href="/canary/disclosed">/canary/disclosed</a>.</p>
 <p><a href="/traps/">&larr; all traps</a></p>
 </main></body></html>

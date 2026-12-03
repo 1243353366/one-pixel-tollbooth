@@ -49,9 +49,11 @@ own readers is a worse bug than the scraping it prevents.
   unbounded thread-per-connection pool is a denial of service that you host
   yourself, and it needs no attacker with skill, only one with a loop.
 - **The tarpit.** Default is zero seconds, and it should stay zero on a public
-  bind: it holds one thread per declared crawler for the whole delay. The
-  connection cap is the only backstop and it is not per-client. This is a real
-  gap, not a design choice.
+  bind. Since 0.11.0 it holds only a client that has already fired a canary,
+  at most 5 seconds per hold, at most 4 holds at once, and at most 64 armed
+  clients — a client arriving while the tarpit is full is charged, not
+  queued. Before that it held one thread per declared crawler for the whole
+  delay, with the connection cap as the only backstop and no per-client cap.
 
 ## The asymmetry that catches people
 

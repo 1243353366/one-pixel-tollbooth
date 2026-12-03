@@ -147,3 +147,21 @@ The hover canary is therefore a CSS `background-image` load to a local endpoint.
 A server cannot observe a hover. It can observe a resource fetch, so the hover is
 written as one. Same signal, record stays local, and because the box sits at
 `left: -9999px` only a synthetic pointer can reach it.
+
+---
+
+## Addendum, 2026-12-03 (0.11.0): the disclosed canary and the bounded tarpit
+
+The request was to hide a third-party tracking link, label it "admin access",
+and have it leak a visitor's mouse, AI tool, command and open ports. The
+answer in the conversation was: the redirect is doable, the data is not in a
+click, and a README note is not disclosure at the point that matters.
+
+What shipped: `/canary/disclosed`, a labelled page that states the logging
+before the click, with the destination kept on this server; a tarpit that
+only holds a client that has already fired a canary, capped at 5 seconds a
+hold, 4 holds at once, 64 armed clients; and `docs/your-lan.md`, which maps
+the topology that is yours — your own LAN — instead of a visitor's. What
+did not ship, and still does not: hidden third-party loggers, mouse /
+keyboard / process capture, port scans, and LAN enumeration of a visitor.
+"Your LAN is your business" stops at the edge of it.

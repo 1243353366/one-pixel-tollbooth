@@ -36,6 +36,9 @@ from visitors by this repo.
 | Mouse movement | Feasible on your page, and the least harmful item on the list. Also the least useful: it is a weak bot signal and a strong privacy one. | Out as visitor telemetry. A CSS canary can observe a local resource request, not the pointer itself. |
 | BSSID / SSID | Not exposed to JavaScript in ordinary web pages. BSSID collection has historically meant war-driving or native privilege. | Out. |
 | Browser fingerprint | Canvas, WebGL, audio and font enumeration can create identifying signals. | Out as client-side collection. This project’s request-side checks do not render or inspect the client. |
+| Cookies | A server can set a cookie and observe whether that same service cookie returns on a later request. | In this narrow form only: fixed service cookie, presence/count only; no cookie-store scan or value logging. |
+| Browser extensions | Ordinary requests do not reliably disclose installed extensions. | Out. No extension probing or fingerprinting. |
+| Request jitter | A server can compare arrival times of requests it receives. | In, as a bounded and noisy endpoint-side behavioral hint, never a reliable identity or automation verdict. |
 | Hardware characteristics | Requires device-side measurement or privileged access and can be highly identifying. | Out. |
 
 Note what the table is not saying. It is not saying these are hard. Several are
@@ -64,11 +67,13 @@ observations and their limits.
 | What is the gap between requests, and the concurrency? | A request pattern; not proof of a person or a bot. |
 | Does the header stack fit the declared client? | A contradiction in self-declared headers. |
 | Did it request a canary URL? | That URL was fetched; it does not prove which tool or person fetched it. |
+| Did it return this service’s fixed cookie? | A cookie echo; not access to the browser’s cookie jar. |
+| How variable are request arrival gaps? | Endpoint-side jitter, affected by network and scheduling noise. |
 
 None of that requires inspecting the visitor’s machine. These are server-side
 observations, not identity claims. Their usefulness and attribution are limited
-by shared egress, spoofable headers, caching, prefetching, and other clients that
-may fetch a URL.
+by shared egress, spoofable headers, caching, prefetching, network conditions,
+and other clients that may fetch a URL.
 
 ---
 
@@ -99,6 +104,25 @@ collecting new telemetry or changing controls. The map in
 read-only documentation boundary: no endpoint commands, EDR queries, exports,
 scans, configuration changes, or ingestion into this repo. Any operational
 monitoring would require a separately authorized and reviewed change.
+
+---
+
+## Cookie echo, jitter, and a disclosed endpoint happy path
+
+For an endpoint the operator owns or is authorized to run, the safe experiment is
+simple: disclose what the endpoint observes, accept ordinary requests, and
+summarize only the limited signals visible there. The server can set its own
+fixed `sb_seen=1` cookie and count whether it is returned. It does not inspect a
+browser’s cookie store or retain the cookie value. It can also summarize
+inter-request gaps (the session keeps at most `session.MAX_GAPS` gaps per declared
+family). This is request-arrival jitter, not keystroke or pointer timing, and it
+is noisy: network delay, retries, caching, and scheduling all affect it.
+
+Browser extensions are not reliably disclosed by HTTP, so this repo does not
+probe or enumerate them. It does not add visitor-side scripts, EDR queries,
+process discovery, or a telemetry export. See
+[`endpoint-observation-map.md`](endpoint-observation-map.md) for the documented
+happy path, scope, and explicit non-goals.
 
 ---
 

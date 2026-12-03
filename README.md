@@ -128,6 +128,22 @@ The line is straightforward: **did the client send it to you, or did you go
 and get it?** A user agent is sent. A canvas hash is taken. This project stays
 on the request side.
 
+## Safe endpoint signals: cookie echo and jitter
+
+There is a safe happy path for studying a client that connects to an endpoint
+you own: disclose the observation, let ordinary requests arrive, and measure
+only what this server receives. The existing implementation already offers its
+own fixed `sb_seen=1` cookie and reports whether it was returned, plus bounded
+inter-request timing summaries. It does not read a browser’s cookie store or
+record cookie values. Jitter is request-arrival variation, not keystroke or
+pointer timing, and it is a noisy clue—not proof of a bot or a person.
+
+Browser extensions are not reliably disclosed by an HTTP request, so this
+project does not probe or inventory them. No visitor-side scripts, EDR queries,
+process discovery, or new telemetry export are added. The endpoint-only scope,
+limits, and caveats are documented in
+[`docs/endpoint-observation-map.md`](docs/endpoint-observation-map.md).
+
 ## Process, EDR, and exit paths: map without touching
 
 The server cannot see a visitor’s child processes, EDR events, or process exits
@@ -135,7 +151,7 @@ from an HTTP request. A connection reset says only that the connection ended
 that way from this server’s perspective; it does not identify a process or
 explain why it stopped.
 
-For the operator’s own authorized systems, the repo now documents how to map
+For the operator’s own authorized systems, the repo documents how to map
 existing process-lineage sources, EDR coverage and retention, and the difference
 between process, service/workflow, and connection exits—without collecting new
 telemetry, querying an EDR, running endpoint commands, scanning, exporting logs,
@@ -193,6 +209,8 @@ in `tests/test_constraints.py`.
 - `schemas.py` — decoy API/database schema
 - `site/` — shop and static pages
 - `site/traps/` — eleven isolated trap pages
+- `docs/endpoint-observation-map.md` — safe cookie-echo and jitter scope for an
+  operator-owned endpoint; no visitor-side scans
 - `docs/process-edr-exits-map.md` — documentation-only map for authorized,
   operator-owned process/EDR sources and exit meanings
 - `tests/` — 200 tests covering properties, boundaries, reports, and smoke paths

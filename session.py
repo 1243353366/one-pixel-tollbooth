@@ -86,6 +86,29 @@ class SessionLog:
             del client["holds"][:-MAX_HOLDS]
             client["pending_hold"] = hold
 
+    def note_exit(self, family: str, behaviour: str, at: float) -> None:
+        """Settle a pending hold with an exit the server observed itself.
+
+        Used when the held client's departure is visible without a next
+        request: the response write failed because it had already gone
+        (a clean drop, or a reset). The next-request classification in
+        observe() covers the clients that come back; this covers the
+        ones that do not.
+        """
+        with self._lock:
+            client = self._client(family)
+            pending = client["pending_hold"]
+            if pending is None:
+                return
+            client["outcomes"].append({
+                "after_path": pending["path"],
+                "gap_s": round(at - pending["at"], 3),
+                "behaviour": behaviour,
+                "next_path": None,
+            })
+            del client["outcomes"][:-MAX_OUTCOMES]
+            client["pending_hold"] = None
+
     def note_token(self, family: str, slug: str) -> None:
         """A canary token this client presented, echoed from another page."""
         with self._lock:

@@ -1,5 +1,60 @@
 # Changelog
 
+## 0.13.0 - 2026-12-03
+
+**The hold lives on our endpoint, and the map is a decoy.**
+
+- **One bounded hold, everywhere a hold exists.** The tarpit already
+  slept on this server; now the mirror does it under the same shape of
+  caps. `mirror.py` clamps its window to `MAX_WINDOW_S` (30s) however
+  it is started, runs at most `MAX_CONCURRENT_HOLDS` (8) holds at once,
+  and a connection that arrives while the house is full is read briefly
+  (`FULL_HOUSE_WINDOW_S`) and closed, never queued. The sleep executes
+  on the operator's endpoint only: nothing is transmitted to the client
+  except a slower answer, and no command is planted for its software to
+  execute — that version was asked for earlier and stays excluded. The
+  client can disconnect at any time; the cost is only time it chooses
+  to keep waiting.
+- **Exits are session signal.** Every mirror record now carries
+  `held_s`, `exit` (held the full window / dropped clean / dropped with
+  a reset / no activity), `arrival_gaps_s`, and `os_hint`; the report
+  aggregates exits per peer and marks peers that returned. On the HTTP
+  side, a held client whose departure surfaces as a failed response
+  write settles its session hold as `dropped_clean` / `dropped_rst`
+  (`session.note_exit`), alongside the retry / move-on classification
+  from 0.12.0.
+- **Decoy schemas (`schemas.py`, `/schema.json`).** A detailed OpenAPI
+  and database map of a system that does not exist: 16 impressive
+  endpoints, 10 tables, canary-laced, 48,619 bytes under a named
+  `MAX_BYTES` cap. Mapping it costs budget; using one of its names is
+  the tell — every decoy path answers 404, the request is recorded, and
+  `/signal` flags the family with `used_decoy_schema`. No zombie
+  anything: nothing persists on a client, nothing respawns, and the
+  schema describes no real system, because a decoy that mapped a real
+  one would break the segmentation rule it depends on.
+- **OS, passive only.** `/signal` and the mirror report the OS a client
+  declared in its own user agent or banner, as `os_hint` with its basis
+  labelled "self-declared". No active OS detection, no probing.
+- **Typing cadence, re-scoped to our endpoint.** The mirror records the
+  arrival gaps of bytes sent to its own ports and prompts — pacing that
+  classifies machine-even against human-irregular. No keystroke capture
+  anywhere else, and no biometric profile: gaps classify pacing, they
+  do not identify a person.
+- **The happy path and the lock.** The way in stays easy and attractive
+  (baited links, disclosed logging, the decoy schema). The lock is on
+  our side: no route from the honeypot to anything real, per
+  docs/your-lan.md. Nothing locks a client's machine or browser, and
+  "flood" in this repo means volume served from our endpoint under the
+  `limits.py` budgets — never packets aimed at a client.
+
+Still excluded, unchanged: child processes (not present in any request;
+they would need host access on the visitor's machine), active OS
+fingerprinting, keystroke capture beyond our own endpoint's inbound
+traffic, persistent or respawning tracking, and anything that locks or
+executes on the client's side.
+
+162 tests, up from 146.
+
 ## 0.12.0 - 2026-12-03
 
 **More signal from staying longer, and a second wall.**

@@ -40,6 +40,18 @@ from datetime import datetime, timezone
 
 DEFAULT_PORTS = (22, 23, 3389, 8080)
 
+# The hold, bounded like the tarpit's. The sleep executes here, on the
+# operator's own endpoint: nothing is transmitted to the client except a
+# slower answer, and no command is planted for its software to run. The
+# client can disconnect at any moment; the only cost is time it chooses
+# to keep waiting. Named caps, so the bound is visible without reading
+# the handler: one connection is held at most MAX_WINDOW_S, at most
+# MAX_CONCURRENT_HOLDS holds run at once, and a connection that arrives
+# while the house is full is read briefly and closed, never queued.
+MAX_WINDOW_S = 30.0
+MAX_CONCURRENT_HOLDS = 8
+FULL_HOUSE_WINDOW_S = 0.5
+
 # A honeypot rarely runs on the default port, so the service is separate from
 # the port it listens on. Keying behaviour off the number meant SSH on 2222
 # sent no banner and captured nothing, which is a quiet way to learn nothing.
@@ -177,7 +189,17 @@ class MirrorHandler(socketserver.BaseRequestHandler):
     def handle(self) -> None:
         sock: socket.socket = self.request
         service = self.server.service  # type: ignore[attr-defined]
-        window = self.server.window  # type: ignore[attr-defined]
+        # Bounded hold: a slot, or a brief read and out. Never a queue.
+        held_slot = self.server.hold_slots.acquire(blocking=False)  # type: ignore[attr-defined]
+        window = self.server.window if held_slot else FULL_HOUSE_WINDOW_S  # type: ignore[attr-defined]
+        started = time.time()
+        try:
+            self._handle(sock, service, window, started, held_slot)
+        finally:
+            if held_slot:
+                self.server.hold_slots.release()  # type: ignore[attr-defined]
+
+    def _handle(self, sock, service, window, started, held_slot) -> None:
         sock.settimeout(window)
 
         greeting = GREETINGS.get(service, b"")
@@ -187,19 +209,57 @@ class MirrorHandler(socketserver.BaseRequestHandler):
             except OSError:
                 return
 
+        # Read what the client sends, for the whole window. The window is
+        # the hold: activity on a sentinel port is answered with time, on
+        # this side of the connection. How the client leaves the window
+        # is the exit signal, and it is recorded with the connection.
+        # So is the arrival timing of what it sends — bytes typed at the
+        # telnet prompt arrive with a pacing, and that pacing, of traffic
+        # sent to *this* endpoint, is the only typing cadence measured
+        # here. Nothing is captured anywhere else, and the gaps classify
+        # pacing (machine-even vs human-irregular); they are not a
+        # biometric and identify no person.
         raw = b""
-        deadline = time.time() + window
-        while len(raw) < 2048 and time.time() < deadline:
+        arrivals: list[float] = []
+        exit_kind = "held_full_window"
+        deadline = started + window
+        while len(raw) < 2048:
+            remaining = deadline - time.time()
+            if remaining <= 0:
+                break
+            sock.settimeout(remaining)
             try:
                 chunk = sock.recv(512)
+            except ConnectionResetError:
+                exit_kind = "dropped_rst"
+                break
             except (TimeoutError, OSError):
                 break
             if not chunk:
+                exit_kind = "dropped_clean"
                 break
+            arrivals.append(time.time())
             raw += chunk
             if service == "http" and b"\r\n\r\n" in raw:
-                break
+                # A complete request is activity answered, not a drop:
+                # keep holding for what is left of the window unless the
+                # client leaves first.
+                continue
             if service == "ssh" and b"\n" in raw:
+                continue
+
+        if not raw:
+            exit_kind = "no_activity"
+        held_s = round(time.time() - started, 3)
+        gaps = [round(b - a, 3) for a, b in zip(arrivals, arrivals[1:])][:16]
+        os_hint = None
+        haystack = raw.lower()
+        for token, name in (("windows", "Windows"), ("ubuntu", "Ubuntu"),
+                            ("debian", "Debian"), ("freebsd", "FreeBSD"),
+                            ("macos", "macOS"), ("android", "Android"),
+                            ("linux", "Linux")):
+            if token.encode() in haystack:
+                os_hint = {"hint": name, "basis": "self-declared banner"}
                 break
 
         text = printable(raw) if service in TEXT_SERVICES else ""
@@ -216,6 +276,11 @@ class MirrorHandler(socketserver.BaseRequestHandler):
             "tool": classify(banner or text),
             "preview": text,
             "first_hex": raw[:48].hex(),
+            "held_s": held_s,
+            "exit": exit_kind,
+            "held": bool(held_slot),
+            "arrival_gaps_s": gaps,
+            "os_hint": os_hint,
         }
         self.server.ledger.append(record)  # type: ignore[attr-defined]
 
@@ -241,7 +306,9 @@ class Mirror(socketserver.ThreadingTCPServer):
         self.ledger = ledger
         self.service = service
         self.port = address[1]
-        self.window = window
+        # The cap applies however the mirror is started, CLI or not.
+        self.window = max(0.0, min(window, MAX_WINDOW_S))
+        self.hold_slots = threading.BoundedSemaphore(MAX_CONCURRENT_HOLDS)
 
 
 def report(path: str) -> int:
@@ -257,7 +324,15 @@ def report(path: str) -> int:
 
     print(f"{len(by_peer)} peers, {sum(len(v) for v in by_peer.values())} connections\n")
     for peer, records in sorted(by_peer.items(), key=lambda kv: -len(kv[1])):
-        print(f"{peer}  {len(records)} connection(s)")
+        # Retry is a property of the peer, not of one connection: it is
+        # visible here, in the aggregate, as a second connection.
+        exits: dict[str, int] = {}
+        for r in records:
+            exits[r.get("exit", "unrecorded")] = exits.get(r.get("exit", "unrecorded"), 0) + 1
+        exit_text = ", ".join(f"{k} x{v}" for k, v in sorted(exits.items()))
+        print(f"{peer}  {len(records)} connection(s)"
+              f"{'  returned: yes' if len(records) > 1 else ''}")
+        print(f"  exits: {exit_text}")
         for r in records:
             said = r["banner"] or r["preview"] or "(said nothing)"
             print(f"  {r['ts']}  :{r['port']:<5} {r['service']:<7} "

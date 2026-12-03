@@ -442,6 +442,32 @@ across pages, and how it leaves a tarpit hold (a retry, a move-on, or a
 clean drop that settles nothing). All of it is reported in `/signal`,
 all of it is capped, and none of it follows anyone across visits.
 
+The hold itself deserves the same honesty (0.13.0). When a sentinel port
+or a canary-armed path detects activity, the sleep executes **on this
+server, on our side of the connection** — a delay before answering,
+capped per connection, capped in concurrency, capped in who is armed.
+Nothing is transmitted to the client except a slower response, and no
+command is planted for their agent or software to execute. It defeats
+their software by wasting its time budget on our endpoint; it is not an
+action on their machine. A client can disconnect at any moment, and how
+it leaves — held the full window, dropped clean, reset, retried — is
+recorded as session signal, because the exit is also something it sent.
+
+The rest of the 0.13.0 shape follows the same rule. The happy path is
+real: an easy, attractive way in — baited links, a labelled canary, a
+schema at `/schema.json` describing an impressive internal API in
+detail. The lock on the door is equally real, and it is ours, not
+theirs: every name in that schema answers 404, no route leads from the
+honeypot to anything real, and the segmentation is written down in
+[docs/your-lan.md](docs/your-lan.md). "Flood" means volume served from
+this endpoint — walls and decoys under the byte and request budgets in
+`limits.py` — never packets aimed at a client. The OS in the reports is
+the one the client *declared* in its own user agent or banner, labelled
+self-declared, because that is all it is. And the only typing cadence
+measured anywhere here is the arrival pacing of bytes a client sends to
+our own ports and prompts — pacing that classifies a bot's even rhythm
+against a person's irregular one, at our endpoint, and nowhere else.
+
 ## The mirror: the reverse of a reverse shell
 
 The traps above are aimed at scrapers. A different adversary connects to a
@@ -558,11 +584,15 @@ tests/test_smoke.py        does it start, does it answer (also smoke_run.py)
 tests/test_dependencies.py the no-dependencies claim, scanned not asserted
 tests/test_session.py      signal that accrues while a client stays (0.12.0)
 tests/test_wall2.py        the second wall: different corpus, same rules (0.12.0)
+tests/test_schemas.py      the decoy schema, the declared OS hint, and the
+                           locked door: no decoy name is a real route (0.13.0)
 wall.py                    the perfect document, its boundary and its audit
 wall2.py                   the second wall: the waterworks code, capped at
                            700,000 bytes in code, its own gate and pass
 session.py                 session sentinels: path order, tokens echoed and
                            tarpit exits, accrued per declared family, capped
+schemas.py                 a decoy API/DB schema: a detailed map of a system
+                           that does not exist, canary-laced, capped
 pyproject.toml             Python >= 3.11, no runtime dependencies, Pillow
                            as an optional tools extra
 Makefile                   make check runs the suite and the smoke run

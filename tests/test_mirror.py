@@ -112,11 +112,16 @@ class MirrorTests(unittest.TestCase):
             sock.recv(128)
             sock.sendall(b"SSH-2.0-OpenSSH_9.6\r\n")
             time.sleep(0.3)
-        keys = set(self.records()[-1])
+        keys = set(self.wait_records(1)[-1])
         self.assertEqual(
             keys,
             {"ts", "peer", "port", "service", "bytes", "banner", "tool",
-             "preview", "first_hex", "n", "prev", "hash"},
+             "preview", "first_hex", "n", "prev", "hash",
+             # 0.13.0: what the connection itself did at this endpoint —
+             # how long it was held, how it left, the arrival pacing of
+             # what it sent, and the OS it declared. All observed here;
+             # nothing from anywhere else.
+             "held_s", "exit", "held", "arrival_gaps_s", "os_hint"},
         )
 
     # -- the chain -------------------------------------------------------
@@ -139,6 +144,7 @@ class MirrorTests(unittest.TestCase):
             sock.sendall(b"SSH-2.0-OpenSSH_9.6\r\n")
             time.sleep(0.3)
 
+        self.wait_records(1)
         with open(self.log, encoding="utf-8") as fh:
             lines = fh.readlines()
         record = json.loads(lines[0])
@@ -174,6 +180,117 @@ class MirrorTests(unittest.TestCase):
         ok, problems = mirror.verify(self.log)
         self.assertTrue(ok, problems)
         self.assertEqual([r["n"] for r in records], [1, 2])
+
+
+class HoldExitTests(unittest.TestCase):
+    """The bounded hold on our endpoint, and the exit it records (0.13.0).
+
+    The sleep executes on this server only. Nothing is sent to the
+    client but a slower answer, and the client can leave at any time —
+    how it leaves is the signal.
+    """
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.log = os.path.join(self.tmp.name, "mirror.jsonl")
+        self.servers = []
+
+    def tearDown(self):
+        for server in self.servers:
+            server.shutdown()
+            server.server_close()
+        self.tmp.cleanup()
+
+    def start(self, service: str, window: float = 0.6) -> int:
+        server = mirror.Mirror(("127.0.0.1", 0), mirror.Ledger(self.log),
+                               service, window)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.servers.append(server)
+        return server.server_address[1]
+
+    def wait_records(self, count: int = 1, timeout: float = 3.0) -> list[dict]:
+        deadline = time.time() + timeout
+        while time.time() < deadline:
+            if os.path.exists(self.log):
+                with open(self.log, encoding="utf-8") as fh:
+                    found = [json.loads(line) for line in fh if line.strip()]
+                if len(found) >= count:
+                    return found
+            time.sleep(0.05)
+        raise AssertionError(f"only {count} record(s) never arrived")
+
+    def test_the_window_is_capped_however_it_is_started(self):
+        server = mirror.Mirror(("127.0.0.1", 0), mirror.Ledger(self.log),
+                               "ssh", 9999.0)
+        try:
+            self.assertEqual(server.window, mirror.MAX_WINDOW_S)
+        finally:
+            server.server_close()
+
+    def test_a_client_that_stays_is_held_the_full_window(self):
+        port = self.start("ssh", window=0.8)
+        with socket.create_connection(("127.0.0.1", port), timeout=3) as sock:
+            sock.recv(128)
+            sock.sendall(b"SSH-2.0-OpenSSH_9.6\r\n")
+            time.sleep(1.2)  # stay past the window; the server lets go
+        record = self.wait_records(1)[0]
+        self.assertEqual(record["exit"], "held_full_window")
+        self.assertGreaterEqual(record["held_s"], 0.7)
+
+    def test_a_client_that_leaves_early_is_a_clean_drop(self):
+        port = self.start("ssh", window=5.0)
+        sock = socket.create_connection(("127.0.0.1", port), timeout=3)
+        sock.recv(128)
+        sock.sendall(b"SSH-2.0-OpenSSH_9.6\r\n")
+        sock.close()  # clean FIN, long before the window ends
+        record = self.wait_records(1)[0]
+        self.assertEqual(record["exit"], "dropped_clean")
+        self.assertLess(record["held_s"], 2.0)
+
+    def test_a_reset_is_recorded_as_a_reset(self):
+        port = self.start("ssh", window=5.0)
+        sock = socket.create_connection(("127.0.0.1", port), timeout=3)
+        sock.recv(128)
+        sock.sendall(b"SSH-2.0-OpenSSH_9.6\r\n")
+        # SO_LINGER with a zero timeout closes with RST, not FIN.
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER,
+                        b"\x01\x00\x00\x00\x00\x00\x00\x00")
+        sock.close()
+        record = self.wait_records(1)[0]
+        self.assertEqual(record["exit"], "dropped_rst")
+
+    def test_arrival_pacing_at_our_prompt_is_recorded(self):
+        """Bytes typed at the mirror's own prompt arrive with a pacing.
+
+        Only that pacing — of traffic sent to this endpoint — is kept.
+        """
+        port = self.start("telnet", window=3.0)
+        sock = socket.create_connection(("127.0.0.1", port), timeout=3)
+        for ch in b"abc":
+            sock.sendall(bytes([ch]))
+            time.sleep(0.15)
+        sock.close()
+        record = self.wait_records(1)[0]
+        self.assertEqual(len(record["arrival_gaps_s"]), 2)
+        for gap in record["arrival_gaps_s"]:
+            self.assertGreater(gap, 0.05)
+
+    def test_a_full_house_is_not_held_and_not_queued(self):
+        port = self.start("ssh", window=5.0)
+        server = self.servers[-1]
+        for _ in range(mirror.MAX_CONCURRENT_HOLDS):
+            self.assertTrue(server.hold_slots.acquire(blocking=False))
+        try:
+            sock = socket.create_connection(("127.0.0.1", port), timeout=3)
+            sock.recv(128)
+            sock.sendall(b"SSH-2.0-OpenSSH_9.6\r\n")
+            record = self.wait_records(1)[0]
+            sock.close()
+        finally:
+            for _ in range(mirror.MAX_CONCURRENT_HOLDS):
+                server.hold_slots.release()
+        self.assertFalse(record["held"])
+        self.assertLess(record["held_s"], 2.0)
 
 
 if __name__ == "__main__":

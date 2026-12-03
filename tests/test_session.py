@@ -66,6 +66,20 @@ class SessionLogUnitTests(unittest.TestCase):
         self.assertEqual(summary["post_hold"], [])
         self.assertEqual(len(summary["tarpit_holds"]), 1)
 
+    def test_note_exit_settles_a_hold_without_a_next_request(self):
+        log = session.SessionLog()
+        log.note_hold("openai", "/a", 10.0, 1.0)
+        log.note_exit("openai", "dropped_clean", 10.4)
+        summary = log.summary("openai")
+        self.assertFalse(summary["awaiting_return"])
+        self.assertEqual(summary["post_hold"][0]["behaviour"], "dropped_clean")
+        self.assertIsNone(summary["post_hold"][0]["next_path"])
+
+    def test_note_exit_without_a_pending_hold_records_nothing(self):
+        log = session.SessionLog()
+        log.note_exit("openai", "dropped_rst", 10.0)
+        self.assertEqual(log.summary("openai")["post_hold"], [])
+
     def test_tokens_and_clients_are_capped(self):
         log = session.SessionLog()
         for i in range(session.MAX_TOKENS + 5):

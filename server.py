@@ -41,6 +41,7 @@ from urllib.parse import parse_qs, urlparse
 import consistency
 import correlate
 import limits
+import schemas
 import session
 import wall
 import wall2
@@ -115,6 +116,28 @@ def classify(ua: str) -> str | None:
     for token, family in CRAWLERS:
         if token in low:
             return family
+    return None
+
+
+_OS_HINTS = (
+    ("windows", "Windows"), ("android", "Android"), ("iphone", "iOS"),
+    ("ipad", "iOS"), ("mac os", "macOS"), ("macintosh", "macOS"),
+    ("linux", "Linux"), ("freebsd", "FreeBSD"), ("openbsd", "OpenBSD"),
+)
+
+
+def os_hint(ua: str) -> dict | None:
+    """The OS a client *says* it runs, from its own user agent.
+
+    A self-declared hint, never a verified fact: the string is the
+    client's own text, it can be spoofed by changing one header, and
+    the report labels it as declared. No active OS detection is done
+    or attempted — no probing, no timing tricks, no stack fingerprint.
+    """
+    low = ua.lower()
+    for token, name in _OS_HINTS:
+        if token in low:
+            return {"hint": name, "basis": "self-declared user-agent"}
     return None
 
 
@@ -309,6 +332,7 @@ class Tollbooth(BaseHTTPRequestHandler):
                 self.family, blank_signal()
             )
             sig["meta"]["language"] = self.headers.get("Accept-Language")
+            sig["meta"]["user_agent"] = ua
             sig["meta"]["http_version"] = self.request_version
             # Cookie echo: did it return what it was given? A browser does.
             if "sb_seen=" in self.headers.get("Cookie", ""):
@@ -343,6 +367,21 @@ class Tollbooth(BaseHTTPRequestHandler):
             if self.gate_reports():
                 self.serve_bytes(json.dumps(self.signals(), indent=2).encode(),
                                  "application/json")
+            return
+
+        # The decoy schema: a detailed map of a system that does not
+        # exist, served to anyone who asks, crawlers included — mapping
+        # it is the cost, and using one of its names is the tell. Its
+        # endpoints are handled below and answer 404: the lock on the
+        # honeypot door is that no route leads anywhere real.
+        if path == "/schema.json":
+            self.serve_bytes(schemas.document(), "application/json")
+            return
+        if path.startswith("/api/"):
+            if self.command != "HEAD":
+                self.note(self.family, path)
+            self.serve_bytes(b"not found\n", "text/plain; charset=utf-8",
+                             status=404)
             return
 
         # The disclosed canary is a labelled page, not a hidden link: it
@@ -382,7 +421,16 @@ class Tollbooth(BaseHTTPRequestHandler):
             self.send_header("X-Toll-Reason", "automated-access")
             self.end_headers()
             if self.command != "HEAD":
-                self.wfile.write(toll_page(family, path))
+                try:
+                    self.wfile.write(toll_page(family, path))
+                except ConnectionResetError:
+                    # Gone, rudely, during or after the hold: the exit is
+                    # session signal, recorded from this side only.
+                    self.server.sessions.note_exit(  # type: ignore[attr-defined]
+                        self.family, "dropped_rst", time.time())
+                except BrokenPipeError:
+                    self.server.sessions.note_exit(  # type: ignore[attr-defined]
+                        self.family, "dropped_clean", time.time())
             return
 
         # The hold sits *behind* the toll gate, unlike the canary. Its last
@@ -673,6 +721,8 @@ class Tollbooth(BaseHTTPRequestHandler):
                     "max_per_second": burst,
                 },
                 "language": sig["meta"].get("language"),
+                "os_hint": os_hint(sig["meta"].get("user_agent") or ""),
+                "used_decoy_schema": any(p.startswith("/api/") for p in paths),
                 "http_version": sig["meta"].get("http_version"),
                 "cookie_echo": sig["cookies"],
                 "conditional_requests": sig["conditional"],

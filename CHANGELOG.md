@@ -1,46 +1,90 @@
 # Changelog
 
-## 0.10.0 - 2026-12-03
-
-**Trap 11: the hover canary.** A CSS `:hover` rule on an off-viewport box loads
-a background image from `/canary?from=hover-admin`, so a hover becomes a request
-the server can see, with no JavaScript. Beside it, a decoy labelled "Admin
-access" pointing at a local canary.
-
-The requested version of this was a third-party IP-grabber link. Not used: it
-moves the visitor's address off this server and into someone else's retention,
-which would make the repo's own "no address stored" declaration false, and a
-public decoy collects whoever clicks rather than whoever was meant.
-
-- `test_no_page_sends_the_visitor_to_a_third_party` asserts no page references an
-  external host, so the handoff cannot be reintroduced quietly.
-- `test_the_hover_canary_is_off_the_viewport` pins the CSS rule and the
-  `left: -9999px` placement together.
-- Trap count corrected from ten to eleven in the README, the index, and
-  docs/the-mirror.md.
-
-Found while doing it: the first version of the hover assertion was missing the
-semicolon before the closing brace and failed against correct CSS.
-
 ## 0.9.0 - 2026-12-03
 
-**correlate.py**: aggregate correlation over a window, reported in `/signal` as
-`clusters` with a `correlation` declaration. Clusters are keyed on header order
-and declared platform, with language cut to its primary tag. They live in memory
-for the window and are dropped when it closes. Linkage across visits is not
-built, and the report says so as a field rather than as a promise in prose.
+**Bounded, not cleaned up.** A review pass with a narrow brief: the traps are
+sloppy on purpose — scrapers are clean-logic machines, and the mess is the
+measurement — so nothing was made cleaner, stronger, or tidier. What was
+unbounded was the information a client could get *out*, and the state it
+could make the server *keep*. Those are the flaws below. Every fix leaves a
+legitimate reader's copy exactly as it was: nothing here is bilateral.
+0.8.0 bounded what a client can *spend* (`limits.py`); this bounds what it
+can *extract* and what it can make us *remember*.
 
-Findings fixed in this pass:
+Findings from the review, fixed in the same pass:
 
-- `signature()` looked up lowercase header names in whatever mapping it was
-  handed, so a plain dict produced an empty platform and language and every
-  client collapsed into one cluster. It now normalises first.
-- The signature originally used the full `Accept-Language`, which grouped a
-  household rather than a tool. Cut to the primary tag, with a test.
+- **The decoy menu occasionally told the truth.** `decoy_menu` drew 400
+  random prices per toll page, and the true price, £4.50, turned up by chance
+  on roughly 1 path in 28 (measured: 7 of the first 200 paths). A lie that
+  sometimes tells the truth is a leak with a probability attached.
+  `decoy_menu` now re-draws the true price, deterministically, and an oracle
+  test checks 100 seeded menus against the property, not an example.
+- **`/hold/5` handed the true price to declared crawlers, as clean text, in
+  one jump.** The hold sat in front of the 402 gate, so the one endpoint
+  that prints £4.50 in a text node was the one endpoint the gate did not
+  cover — the pixel trap's whole leak, through the side door. The hold now
+  sits behind the gate, with the canary (which gives out nothing) still in
+  front of it. A browser's walk is unchanged.
+- **A canary token could be replayed forever.** Tokens are stateless URLs,
+  so one leaked token manufactured an unlimited traversal record: five
+  replays, six hits, none of them real. One token now counts once. The
+  landing page is still served on every replay — the record is bounded,
+  the client is not punished, because a sensor that retaliates has stopped
+  being a sensor.
+- **Every sensor collection a request can grow was uncapped.** Canary hits,
+  the distinct 402 paths per family (invented paths are free to mint), and
+  the per-client hold history all grew without limit. All are now capped by
+  named constants (`MAX_CANARY_HITS`, `MAX_TALLY_PATHS`, `MAX_HOLD_STEPS`,
+  `MAX_CANARY_TOKENS`); hit *counts* still rise, memory does not.
+- **`HEAD` changed what the sensor remembered.** `do_HEAD` runs the full
+  GET handler, so a HEAD on a canary URL recorded a hit, a HEAD on a forged
+  token raised the forged count, and a HEAD on `/` entered the toll tally.
+  A question is not a visit. Sensor mutations are now GET-only (the limiter
+  still charges for the request itself).
+- **The hold recorded itself after answering.** The step was appended after
+  the response was written, so a fast client's next request could read
+  `/signal` before its own step landed — visible as an intermittent test
+  failure under load, and as missing steps for exactly the fastest, most
+  machine-like clients in real use. Recorded before responding, like every
+  other route.
+- **The shop's own footer linked to a 404.** Only `/` mapped to an index
+  page, so `/traps/` — linked from `site/index.html` — answered 404.
+  Directory URLs now name their index. Found by the new smoke tests.
+- **The test suite only worked from the repo root.** `test_traps.py`
+  imported `consistency` before adding the root to `sys.path`, and two
+  inventory tests read the docs by relative path. Both now anchor to the
+  file's own location, and the suite passes from any working directory.
+- **The dependency claim was prose.** "No dependencies, Pillow for one PNG"
+  was declared nowhere: no Python floor, no manifest. `pyproject.toml` now
+  declares Python ≥ 3.11, zero runtime dependencies, and Pillow as an
+  optional `tools` extra; `tests/test_dependencies.py` scans the real
+  imports of every core module (including `limits.py`, `wall.py` and
+  `mirror.py`) against that declaration.
+- **Token and report responses were cacheable, and the cookie had no
+  `HttpOnly`.** A canary URL is a bearer token and `/toll/report` is the
+  operator's log; both, plus `/signal` and the 402 page, now send
+  `Cache-Control: no-store`, responses send `X-Content-Type-Options:
+  nosniff`, and `sb_seen` is `HttpOnly`. Its value is still `1`: it still
+  identifies nobody.
 
-Deliberately not done: no per-client identifier is retained, so the clusterer
-cannot answer "is this the same visitor". That is the intended limit, not a
-missing feature.
+Also added, as standing checks rather than one-off verifications:
+golden-baseline regression tests (`test_regression.py`), oracle tests with
+a token mutation sweep (`test_oracle.py`), a pilot run judged on acceptance
+criteria (`test_pilot.py`), smoke tests plus a standalone `make smoke`
+(`test_smoke.py`, `smoke_run.py`), and the dependency tests above.
+
+Deliberately not built, again: LAN-side recon of a visitor — mouse,
+typing cadence, child processes, port probing. Request cadence is already
+fingerprinted, because cadence is something the client *sends*, in the
+timing of its own requests. The rest has to be *taken* from the device, it
+lands on every legitimate visitor on the same page (bilateral by
+construction), and a page cannot do most of it at all — child processes and
+LAN enumeration need host privileges, which is an agent or a compromise,
+not a measurement. Recon, not hack-back, and observation, not extraction:
+[docs/the-line.md](docs/the-line.md) already had this right, and 0.9.0
+keeps it there.
+
+100 tests, up from 71. `probe.py` output is unchanged.
 
 ## 0.8.0 - 2026-12-03
 

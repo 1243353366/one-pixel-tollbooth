@@ -1,0 +1,19 @@
+[project]
+name = "one-pixel-tollbooth"
+version = "0.9.0"
+description = "A working demo of extraction friction, measured rather than asserted."
+readme = "README.md"
+requires-python = ">=3.11"
+license = { text = "MIT" }
+# The server, the probe, the consistency checks and the whole test suite are
+# standard library only. That is a claim the dependency tests enforce by
+# scanning the imports, not a sentence to trust.
+dependencies = []
+
+[project.optional-dependencies]
+# Only tools/make_price_png.py needs this, to regenerate site/price.png.
+tools = ["Pillow>=10"]
+
+[tool.one-pixel-tollbooth]
+# Modules allowed to import Pillow. Everything else must stay stdlib-only.
+pillow-allowed-in = ["tools/make_price_png.py"]

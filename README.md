@@ -13,9 +13,13 @@ This repo builds that, measures it, and then reports which parts were a joke.
 python3 server.py          # http://127.0.0.1:8080
 python3 probe.py           # what five extractor classes actually receive
 python3 -m unittest discover -s tests
+make check                 # the full suite, plus a standalone smoke run
 ```
 
-Eleven traps, no dependencies, standard library plus Pillow for one PNG.
+Ten traps, no dependencies, standard library plus Pillow for one PNG.
+That claim is declared in `pyproject.toml` (Python ≥ 3.11, Pillow confined
+to an optional `tools` extra) and enforced by `tests/test_dependencies.py`,
+which scans the imports — it used to be a sentence, and sentences drift.
 
 ---
 
@@ -47,8 +51,8 @@ true price on the page: 4.50
 
 what each extractor class receives
 ------------------------------------------------------------------------
-A  text_only       665 chars   true price: False   decoys: ['0.00', '0.01', '99.00']
-B  rendered_text   476 chars   true price: False   decoys: ['0.00', '99.00']
+A  text_only       649 chars   true price: False   decoys: ['0.00', '0.01', '99.00']
+B  rendered_text   460 chars   true price: False   decoys: ['0.00', '99.00']
 C  price_regex       3 hits    true price: False   decoys: ['0.00', '0.01', '99.00']
 D  jsonld        price= 0.01      true price: False   decoys: ['0.01']
 E  vision        not run   true price: unmeasured here (OCR would read the PNG)
@@ -69,19 +73,18 @@ any 404: False
 the canary
 ------------------------------------------------------------------------
 links a person can click:    3
-links in the raw HTML:       6
-planted where nobody looks:  ['/canary?from=index-honeypot', '/canary?from=index-offcanvas', '/canary?from=click-admin']
-  /canary?from=index-honeypot -> 302 -> /c/index-honeypot.openai.1796321721.f3e472f4 -> 200
-  /canary?from=index-offcanvas -> 302 -> /c/index-offcanvas.openai.1796321721.d42284c -> 200
-  /canary?from=click-admin -> 302 -> /c/click-admin.openai.1796321721.788f9f334e8 -> 200
-report: hits=3 forged=0 by_family={'openai': 3}
-traversal: ['openai->index-honeypot@0.0s', 'openai->index-offcanvas@0.0s', 'openai->click-admin@0.0s']
+links in the raw HTML:       5
+planted where nobody looks:  ['/canary?from=index-honeypot', '/canary?from=index-offcanvas']
+  /canary?from=index-honeypot -> 302 -> /c/index-honeypot.openai.1796233166.85b2b218 -> 200
+  /canary?from=index-offcanvas -> 302 -> /c/index-offcanvas.openai.1796233166.59ced5a -> 200
+report: hits=2 forged=0 by_family={'openai': 2}
+traversal: ['openai->index-honeypot@0.0s', 'openai->index-offcanvas@0.0s']
 
 the signal report (request only, nothing taken from the client)
 ------------------------------------------------------------------------
-unclassified  images=True  robots=False canary=True  gap=0.002s
+unclassified  images=True  robots=False canary=True  gap=0.001s
               rendered assets and followed a link no person can see; contradicts itself
-              cookies 0/11 returned  conditional 0  lang None  HTTP/1.1
+              cookies 0/9 returned  conditional 0  lang None  HTTP/1.1
 openai        images=False robots=True  canary=False gap=Nones
               text only: parsed the HTML and never rendered it
               cookies 0/2 returned  conditional 0  lang None  HTTP/1.1
@@ -340,16 +343,6 @@ summary is still free. [docs/the-economics.md](docs/the-economics.md) has the
 numbers and the gaps, including the tarpit, which is the one control still
 pointed at the operator.
 
-## Correlation, and the line inside it
-
-Fifty weak signals plus correlation is the real fingerprint, and it names two
-techniques. `consistency.py` catches one request contradicting itself.
-`correlate.py` reports that a stream of requests shares one header stack, in
-memory, for a window, then drops it. What neither does is decide that this visit
-is the same person as the last one, because that is a persistent identifier made
-of weak signals and it is the part that does the harm.
-[docs/the-line.md](docs/the-line.md) has the table.
-
 ## Perfect HTML, needlessly huge
 
 An earlier version of this project made the markup ugly on purpose. That was the
@@ -465,18 +458,27 @@ docs/the-line.md           the boundary between anti-scraping and recon, per sig
 docs/signal-map.md         every fingerprinting signal, sorted by provenance
 docs/the-mirror.md         the reverse shell inversion, and where it stops
 docs/the-economics.md      what the client pays, and what you must cap
-correlate.py               aggregate clustering over a window, and no linkage
 limits.py                  tiers, byte budgets, keys, the concurrency cap
 docs/perfect-html.md       volume as friction, and the boundary that pays for it
-site/traps/                eleven traps, isolated, each with its own verdict
+site/traps/                ten traps, isolated, each with its own verdict
 mirror.py                  the reverse of a reverse shell: listeners that make an
                            intruder describe itself, with a hash-chained log
 tests/test_traps.py        property tests for the traps and the signals
 tests/test_mirror.py       property tests for the mirror and its chain
 tests/test_limits.py       budgets, keys, and the operator's own caps
-tests/test_correlate.py    clustering stays aggregate, and the window expires
 tests/test_wall.py         the wall is perfect, huge, gated and instrumented
+tests/test_bounds.py       what a client can get out, and what state it can
+                           make the server keep (0.9.0)
+tests/test_regression.py   golden baselines for the published behaviour
+tests/test_oracle.py       seeded random inputs against design properties,
+                           plus a canary-token mutation sweep
+tests/test_pilot.py        one small, complete run, judged on acceptance
+tests/test_smoke.py        does it start, does it answer (also smoke_run.py)
+tests/test_dependencies.py the no-dependencies claim, scanned not asserted
 wall.py                    the perfect document, its boundary and its audit
+pyproject.toml             Python >= 3.11, no runtime dependencies, Pillow
+                           as an optional tools extra
+Makefile                   make check runs the suite and the smoke run
 tools/make_price_png.py    regenerates the price image
 ```
 

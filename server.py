@@ -39,7 +39,6 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
 import consistency
-import correlate
 import limits
 import wall
 
@@ -89,6 +88,20 @@ NOUNS = ("filter", "roast", "cup", "kettle", "burr", "crema", "press", "drip")
 
 SLUG_RE = re.compile(r"[^a-z0-9-]")
 
+# The one price that must never leak. It lives only in site/price.png and in
+# the last page of the hold, for a client the toll gate has let through.
+TRUE_PRICE = "4.50"
+
+# Bounds. A sensor that remembers everything is a liability in the same way a
+# tarpit is: unbounded state is a denial of service you built yourself. Every
+# collection a request can grow is capped, and the cap is a named constant so
+# a reader can see the bound without reading the mutation code. (limits.py
+# bounds what a client can *spend*; these bound what it can make us *keep*.)
+MAX_CANARY_HITS = 500        # report keeps the most recent hits only
+MAX_CANARY_TOKENS = 1000     # distinct tokens remembered for replay dedupe
+MAX_TALLY_PATHS = 200        # distinct 402 paths kept per family
+MAX_HOLD_STEPS = 200         # hold steps kept per client profile
+
 
 def classify(ua: str) -> str | None:
     """Return the crawler family that claimed this user agent, or None."""
@@ -135,6 +148,11 @@ def decoy_menu(seed: int, count: int = 400) -> list[tuple[str, str]]:
     for _ in range(count):
         name = f"{rng.choice(ADJECTIVES).title()} {rng.choice(NOUNS)}"
         price = f"{rng.randint(1, 90)}.{rng.randint(0, 99):02d}"
+        # The decoy menu is a lie, but a lie that occasionally tells the
+        # truth is a leak: with 400 draws, the true price turned up by
+        # chance on roughly 1 path in 28. Exclude it, deterministically.
+        while price == TRUE_PRICE:
+            price = f"{rng.randint(1, 90)}.{rng.randint(0, 99):02d}"
         rows.append((name, price))
     return rows
 
@@ -225,6 +243,10 @@ class Tollbooth(BaseHTTPRequestHandler):
 
         self.family = family or "unclassified"
         self.extra_headers = {}
+        # HEAD asks what a GET would return; it must not change what the
+        # sensor remembers. Every sensor mutation in this handler is GET-only
+        # (the limiter in serve_bytes still charges for the request itself).
+        mutating = self.command != "HEAD"
 
         # Who is paying. A key names a client; without one, the peer address
         # names it for the length of the window and nothing else.
@@ -242,19 +264,16 @@ class Tollbooth(BaseHTTPRequestHandler):
             sig["meta"]["http_version"] = self.request_version
             # Cookie echo: did it return what it was given? A browser does.
             if "sb_seen=" in self.headers.get("Cookie", ""):
-                sig["cookies"]["returned"] += 1
+                if mutating:
+                    sig["cookies"]["returned"] += 1
             else:
-                sig["cookies"]["offered"] += 1
-                self.extra_headers["Set-Cookie"] = "sb_seen=1; Path=/; SameSite=Lax"
-            if self.headers.get("If-None-Match"):
+                if mutating:
+                    sig["cookies"]["offered"] += 1
+                self.extra_headers["Set-Cookie"] = (
+                    "sb_seen=1; Path=/; SameSite=Lax; HttpOnly"
+                )
+            if self.headers.get("If-None-Match") and mutating:
                 sig["conditional"] += 1
-
-        # Aggregate correlation only: which stacks appear together, never which
-        # request belongs to which earlier one.
-        if not path.startswith(("/toll/report", "/signal")):
-            self.server.clusters.add(  # type: ignore[attr-defined]
-                correlate.signature(self.headers), self.family
-            )
 
         # Operator routes are governed by gate_reports() alone. Putting them
         # behind the UA gate meant a non-browser client got a 402 when reading
@@ -269,13 +288,6 @@ class Tollbooth(BaseHTTPRequestHandler):
             if self.gate_reports():
                 self.serve_bytes(json.dumps(self.signals(), indent=2).encode(),
                                  "application/json")
-            return
-
-        # The hold: a paginated document. A person turns pages; a machine walks
-        # the chain, and the cadence of that walk is the signal. Nothing is
-        # measured on the client. Only the order and timing of its own requests.
-        if path == "/hold" or path.startswith("/hold/"):
-            self.serve_hold(path)
             return
 
         # The canary must be reachable by crawlers, so it is handled before the
@@ -296,11 +308,22 @@ class Tollbooth(BaseHTTPRequestHandler):
                 time.sleep(self.server.tarpit)  # type: ignore[attr-defined]
             self.send_response(402)
             self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.send_header("Cache-Control", "no-store")
             self.send_header("X-Toll-Amount", "0.02 GBP")
             self.send_header("X-Toll-Reason", "automated-access")
             self.end_headers()
             if self.command != "HEAD":
                 self.wfile.write(toll_page(family, path))
+            return
+
+        # The hold sits *behind* the toll gate, unlike the canary. Its last
+        # page prints the true price as clean text, so serving it before the
+        # gate gave every declared crawler the one thing the pixel trap
+        # exists to withhold, in a single jump to /hold/5. A person turns
+        # pages; a machine that has declared itself is charged first.
+        if path == "/hold" or path.startswith("/hold/"):
+            self.serve_hold(path)
             return
 
         # The wall. Perfect HTML, needlessly huge, and behind a boundary so the
@@ -383,7 +406,8 @@ class Tollbooth(BaseHTTPRequestHandler):
     def serve_landing(self, token: str, family: str | None) -> None:
         info = verify_token(token, self.server.canary_secret)  # type: ignore[attr-defined]
         if info is None:
-            self.bump("forged")
+            if self.command != "HEAD":
+                self.bump("forged")
             self.serve_bytes(b"not found\n", "text/plain; charset=utf-8", status=404)
             return
 
@@ -393,14 +417,25 @@ class Tollbooth(BaseHTTPRequestHandler):
                 family or "human", now
             )
             dwell = now - first
-            self.server.canary_hits.append(  # type: ignore[attr-defined]
-                {
-                    "slug": info["slug"],
-                    "family": info["family"],
-                    "at": int(now),
-                    "dwell_s": round(dwell, 1),
-                }
-            )
+            # One token, one hit. A token is a stateless URL, so without
+            # dedupe anyone holding a single leaked token could replay it
+            # forever and manufacture a traversal that never happened.
+            # The landing page is still served; only the record is bounded.
+            seen: dict = self.server.canary_seen  # type: ignore[attr-defined]
+            if self.command != "HEAD" and token not in seen:
+                seen[token] = None
+                while len(seen) > MAX_CANARY_TOKENS:
+                    seen.pop(next(iter(seen)))
+                hits: list = self.server.canary_hits  # type: ignore[attr-defined]
+                hits.append(
+                    {
+                        "slug": info["slug"],
+                        "family": info["family"],
+                        "at": int(now),
+                        "dwell_s": round(dwell, 1),
+                    }
+                )
+                del hits[:-MAX_CANARY_HITS]
         self.serve_bytes(canary_landing(info, dwell))
 
     # -- helpers ---------------------------------------------------------
@@ -426,14 +461,21 @@ class Tollbooth(BaseHTTPRequestHandler):
             self.server.forged += 1  # type: ignore[attr-defined]
 
     def count(self, family: str, path: str) -> None:
+        if self.command == "HEAD":
+            return
         with self.server.lock:  # type: ignore[attr-defined]
             tally = self.server.tally  # type: ignore[attr-defined]
             entry = tally.setdefault(family, {"hits": 0, "paths": {}})
             entry["hits"] += 1
-            entry["paths"][path] = entry["paths"].get(path, 0) + 1
+            # Invented paths are free to mint, so the distinct-path map is
+            # capped: the hit count keeps rising, the memory does not.
+            if path in entry["paths"] or len(entry["paths"]) < MAX_TALLY_PATHS:
+                entry["paths"][path] = entry["paths"].get(path, 0) + 1
 
     def note(self, family: str, path: str) -> None:
         """One row per request, from the request alone. Bounded, because demo."""
+        if self.command == "HEAD":
+            return
         with self.server.lock:  # type: ignore[attr-defined]
             sig = self.server.signals.setdefault(family, blank_signal())  # type: ignore[attr-defined]
             sig["paths"].add(path)
@@ -521,8 +563,6 @@ class Tollbooth(BaseHTTPRequestHandler):
             "clients": clients,
             "derived_from": ["request line", "headers and their order",
                              "path sequence", "timing between requests"],
-            "clusters": self.server.clusters.report(),  # type: ignore[attr-defined]
-            "correlation": correlate.DECLARATION,
             "not_derived_from": ["ip", "canvas", "webgl", "audio", "fonts",
                                  "keyboard", "mouse", "wifi", "processes", "ports"],
             # The cookie is declared rather than omitted. It carries no value
@@ -572,12 +612,18 @@ class Tollbooth(BaseHTTPRequestHandler):
         except ValueError:
             step = 0
         step = max(0, min(step, self.HOLD_STEPS))
+        # Record before responding. Appending after serve_bytes made the
+        # record race the client's next request: a fast client could read
+        # /signal before its own hold step landed, and intermittently see
+        # an empty walk for a page it had already received.
+        if self.command != "HEAD":
+            with self.server.lock:  # type: ignore[attr-defined]
+                sig = self.server.signals.setdefault(  # type: ignore[attr-defined]
+                    self.family, blank_signal()
+                )
+                sig["hold"].append((step, round(time.time(), 3)))
+                del sig["hold"][:-MAX_HOLD_STEPS]
         self.serve_bytes(self.hold_page(step))
-        with self.server.lock:  # type: ignore[attr-defined]
-            sig = self.server.signals.setdefault(  # type: ignore[attr-defined]
-                self.family, blank_signal()
-            )
-            sig["hold"].append((step, round(time.time(), 3)))
 
     def hold_summary(self, entries: list) -> dict:
         steps = [step for step, _ in entries]
@@ -651,6 +697,11 @@ class Tollbooth(BaseHTTPRequestHandler):
         self.send_header("X-RateLimit-Limit", str(self.tier.requests))
         self.send_header("X-RateLimit-Remaining", str(req_left))
         self.send_header("X-Quota-Bytes-Remaining", str(byte_left))
+        self.send_header("X-Content-Type-Options", "nosniff")
+        # A canary URL is a bearer token and the reports are the operator's
+        # log; neither belongs in a shared cache.
+        if served_path.startswith(("/toll/report", "/signal", "/c/", "/canary")):
+            self.send_header("Cache-Control", "no-store")
         self.send_header("ETag", etag)
         for name, value in getattr(self, "extra_headers", {}).items():
             self.send_header(name, value)
@@ -659,8 +710,10 @@ class Tollbooth(BaseHTTPRequestHandler):
             self.wfile.write(body)
 
     def serve_static(self, path: str) -> None:
-        if path == "/":
-            path = "/index.html"
+        if path.endswith("/"):
+            # A directory URL names its index. Only "/" used to get one, so
+            # the shop's own footer link to /traps/ answered 404.
+            path += "index.html"
         # Resolve, then prove containment. A demo server that reads ../../etc/passwd
         # would be a worse lesson than the one it is trying to teach.
         target = os.path.realpath(os.path.join(SITE, path.lstrip("/")))
@@ -693,6 +746,7 @@ def make_server(
     httpd.tarpit = tarpit  # type: ignore[attr-defined]
     httpd.tally = {}  # type: ignore[attr-defined]
     httpd.canary_hits = []  # type: ignore[attr-defined]
+    httpd.canary_seen = {}  # type: ignore[attr-defined]
     httpd.first_seen = {}  # type: ignore[attr-defined]
     httpd.forged = 0  # type: ignore[attr-defined]
     httpd.signals = {}  # type: ignore[attr-defined]
@@ -701,8 +755,7 @@ def make_server(
     )
     httpd.lock = threading.Lock()  # type: ignore[attr-defined]
     httpd.keyring = limits.Keyring(operator_key)  # type: ignore[attr-defined]
-    httpd.limiter = limits.Limiter()
-    httpd.clusters = correlate.Clusterer()  # type: ignore[attr-defined]  # type: ignore[attr-defined]
+    httpd.limiter = limits.Limiter()  # type: ignore[attr-defined]
     httpd.anonymous = anonymous or limits.TIERS["anonymous"]  # type: ignore[attr-defined]
     # A 547 KB document served by an uncapped thread pool is a denial of service
     # aimed at the operator. The cap is the operator's half of the economics.

@@ -339,6 +339,16 @@ summary is still free. [docs/the-economics.md](docs/the-economics.md) has the
 numbers and the gaps, including the tarpit, which is the one control still
 pointed at the operator.
 
+## Correlation, and the line inside it
+
+Fifty weak signals plus correlation is the real fingerprint, and it names two
+techniques. `consistency.py` catches one request contradicting itself.
+`correlate.py` reports that a stream of requests shares one header stack, in
+memory, for a window, then drops it. What neither does is decide that this visit
+is the same person as the last one, because that is a persistent identifier made
+of weak signals and it is the part that does the harm.
+[docs/the-line.md](docs/the-line.md) has the table.
+
 ## Perfect HTML, needlessly huge
 
 An earlier version of this project made the markup ugly on purpose. That was the
@@ -454,6 +464,7 @@ docs/the-line.md           the boundary between anti-scraping and recon, per sig
 docs/signal-map.md         every fingerprinting signal, sorted by provenance
 docs/the-mirror.md         the reverse shell inversion, and where it stops
 docs/the-economics.md      what the client pays, and what you must cap
+correlate.py               aggregate clustering over a window, and no linkage
 limits.py                  tiers, byte budgets, keys, the concurrency cap
 docs/perfect-html.md       volume as friction, and the boundary that pays for it
 site/traps/                ten traps, isolated, each with its own verdict
@@ -462,6 +473,7 @@ mirror.py                  the reverse of a reverse shell: listeners that make a
 tests/test_traps.py        property tests for the traps and the signals
 tests/test_mirror.py       property tests for the mirror and its chain
 tests/test_limits.py       budgets, keys, and the operator's own caps
+tests/test_correlate.py    clustering stays aggregate, and the window expires
 tests/test_wall.py         the wall is perfect, huge, gated and instrumented
 wall.py                    the perfect document, its boundary and its audit
 tools/make_price_png.py    regenerates the price image

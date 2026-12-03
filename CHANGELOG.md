@@ -1,5 +1,25 @@
 # Changelog
 
+## 0.9.0 - 2026-12-03
+
+**correlate.py**: aggregate correlation over a window, reported in `/signal` as
+`clusters` with a `correlation` declaration. Clusters are keyed on header order
+and declared platform, with language cut to its primary tag. They live in memory
+for the window and are dropped when it closes. Linkage across visits is not
+built, and the report says so as a field rather than as a promise in prose.
+
+Findings fixed in this pass:
+
+- `signature()` looked up lowercase header names in whatever mapping it was
+  handed, so a plain dict produced an empty platform and language and every
+  client collapsed into one cluster. It now normalises first.
+- The signature originally used the full `Accept-Language`, which grouped a
+  household rather than a tool. Cut to the primary tag, with a test.
+
+Deliberately not done: no per-client identifier is retained, so the clusterer
+cannot answer "is this the same visitor". That is the intended limit, not a
+missing feature.
+
 ## 0.8.0 - 2026-12-03
 
 **Cost in both directions.** `limits.py` adds request and byte budgets per

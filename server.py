@@ -39,6 +39,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
 import consistency
+import wall
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 SITE = os.path.join(HERE, "site")
@@ -267,6 +268,20 @@ class Tollbooth(BaseHTTPRequestHandler):
                 self.wfile.write(toll_page(family, path))
             return
 
+        # The wall. Perfect HTML, needlessly huge, and behind a boundary so the
+        # people who fund the site never have to read it. A person is told the
+        # size first and can take the summary; a client that just follows links
+        # pays the whole 547 KB whether or not it wanted the clause it found.
+        if path == "/wall":
+            if parse_qs(parsed.query).get("view", [""])[0] == "summary":
+                self.serve_bytes(wall.summary().encode())
+                return
+            if "wall_pass=1" in self.headers.get("Cookie", ""):
+                self.serve_bytes(wall.document().encode())
+                return
+            self.serve_bytes(wall.gate().encode())
+            return
+
         if path == "/archive":
             page = parse_qs(parsed.query).get("page", ["1"])[0]
             self.serve_bytes(self.endless(page))
@@ -276,6 +291,20 @@ class Tollbooth(BaseHTTPRequestHandler):
 
     def do_HEAD(self) -> None:  # noqa: N802
         self.do_GET()
+
+    def do_POST(self) -> None:  # noqa: N802
+        """The one POST in the repo, and it only opens a door."""
+        if urlparse(self.path).path != "/wall/enter":
+            self.serve_bytes(b"not found\n", "text/plain; charset=utf-8", status=404)
+            return
+        length = int(self.headers.get("Content-Length") or 0)
+        if length:
+            self.rfile.read(min(length, 4096))  # drained, never parsed
+        self.send_response(303)
+        self.send_header("Location", "/wall")
+        self.send_header("Set-Cookie", "wall_pass=1; Path=/wall; SameSite=Lax; Max-Age=600")
+        self.send_header("Content-Length", "0")
+        self.end_headers()
 
     # -- canary ----------------------------------------------------------
 

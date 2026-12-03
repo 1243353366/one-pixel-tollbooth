@@ -324,6 +324,30 @@ On hiding it in a boring environment: the instinct is right and the object is
 wrong. A boring page is a good honeypot because it has no tells. Hide the bait,
 disclose the logging.
 
+## Perfect HTML, needlessly huge
+
+An earlier version of this project made the markup ugly on purpose. That was the
+wrong lever, and the essay that arrived with it said so: the tool never sees the
+layout, so slop costs your readers, your screen readers and your search ranking,
+and costs the parser almost nothing.
+
+`/wall` is the version that works. 547,242 bytes of perfectly ordinary,
+correctly marked up prose: 480 sections, 1,923 paragraphs and not one of them
+repeated, no `div`, one `h1`, headings that never skip, named sections, a skip
+link, a table of contents. A text extractor receives 431,074 characters from it.
+The clause a reader wanted is about 300 bytes. That is roughly 1,800 to 1.
+
+Behind a 996 byte notice that states the price, with a POST to open it and a
+1.1 KB summary for anyone who declines. The boundary is not a user-agent check,
+because a disguise fails both ways: it misses the spoofer and catches the person
+on a text browser. A POST is an acknowledgement, and it is the same test for a
+person and a program.
+
+`wall.py --audit` fails on a `div`, a skipped heading, an empty link, an unnamed
+section or a missing canary, so the document cannot quietly decay into the slop
+it replaced. [docs/perfect-html.md](docs/perfect-html.md) has the reasoning and
+what the gate does not protect you from.
+
 ## The mirror: the reverse of a reverse shell
 
 The traps above are aimed at scrapers. A different adversary connects to a
@@ -414,11 +438,14 @@ site/robots.txt            disallows the trap, because a trap in robots.txt is a
 docs/the-line.md           the boundary between anti-scraping and recon, per signal
 docs/signal-map.md         every fingerprinting signal, sorted by provenance
 docs/the-mirror.md         the reverse shell inversion, and where it stops
+docs/perfect-html.md       volume as friction, and the boundary that pays for it
 site/traps/                ten traps, isolated, each with its own verdict
 mirror.py                  the reverse of a reverse shell: listeners that make an
                            intruder describe itself, with a hash-chained log
 tests/test_traps.py        property tests for the traps and the signals
 tests/test_mirror.py       property tests for the mirror and its chain
+tests/test_wall.py         the wall is perfect, huge, gated and instrumented
+wall.py                    the perfect document, its boundary and its audit
 tools/make_price_png.py    regenerates the price image
 ```
 

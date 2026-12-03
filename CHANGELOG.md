@@ -1,5 +1,32 @@
 # Changelog
 
+## 0.7.0 - 2026-12-03
+
+**The wall.** `wall.py` builds a 547 KB document of perfect HTML: 480 sections,
+1,923 distinct paragraphs, no divs, no inline styles, one h1, no skipped
+headings, named sections, skip link, table of contents, three canaries in the
+colophon. `/wall` serves a 996 byte notice first, opens on a POST and a cookie,
+and always offers a 1.1 KB summary. The point is measured, not asserted: a text
+extractor receives 431,074 characters to find a 300 byte clause.
+
+The audit is the guard. `wall.py --audit` fails on a div, a skipped heading, an
+empty link, an unnamed section or a missing canary, so the document cannot decay
+into the slop it was built to replace.
+
+Fixed before push:
+
+- `gate()` and `summary()` hard-coded "about 640 KB" for a 547 KB document. The
+  copy now formats the real size, so the notice cannot lie about the price.
+- The audit required `<article>`, named sections and canaries, which only the
+  wall has, so the summary and the gate could not be audited at all. Wall-only
+  checks moved behind a flag and both boundary pages now audit clean.
+- The summary linked to `/wall?view=full`, a route that does not exist, so the
+  link promised the document and delivered the gate. It now points at `/wall`
+  and says you will be asked to confirm.
+- `view=full` was silently ignored; the summary is now the only query the wall
+  route honours.
+
+
 ## 0.6.0 - 2026-12-03
 
 **mirror.py**: the reverse of a reverse shell.

@@ -1,5 +1,27 @@
 # Changelog
 
+## 0.10.0 - 2026-12-03
+
+**Trap 11: the hover canary.** A CSS `:hover` rule on an off-viewport box loads
+a background image from `/canary?from=hover-admin`, so a hover becomes a request
+the server can see, with no JavaScript. Beside it, a decoy labelled "Admin
+access" pointing at a local canary.
+
+The requested version of this was a third-party IP-grabber link. Not used: it
+moves the visitor's address off this server and into someone else's retention,
+which would make the repo's own "no address stored" declaration false, and a
+public decoy collects whoever clicks rather than whoever was meant.
+
+- `test_no_page_sends_the_visitor_to_a_third_party` asserts no page references an
+  external host, so the handoff cannot be reintroduced quietly.
+- `test_the_hover_canary_is_off_the_viewport` pins the CSS rule and the
+  `left: -9999px` placement together.
+- Trap count corrected from ten to eleven in the README, the index, and
+  docs/the-mirror.md.
+
+Found while doing it: the first version of the hover assertion was missing the
+semicolon before the closing brace and failed against correct CSS.
+
 ## 0.9.0 - 2026-12-03
 
 **correlate.py**: aggregate correlation over a window, reported in `/signal` as

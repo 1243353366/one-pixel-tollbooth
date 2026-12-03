@@ -62,6 +62,13 @@
      Some pipelines drop stylesheets entirely, which resurrects anything hidden
      by CSS. This one is placed off-canvas instead, so it survives that. */
   .offcanvas { position: absolute; left: -9999px; top: 0; width: 1px; height: 1px; overflow: hidden; }
+
+  /* TRAP 11: the hover canary.
+     A server cannot see a hover. It can see a background-image load, so the
+     hover is expressed as one. The box is off the viewport, so this fires only
+     when something moves a pointer to a coordinate no person can reach.
+     The URL is ours. Nothing about the visitor leaves this server. */
+  .offcanvas:hover { background-image: url("/canary?from=hover-admin"); }
 </style>
 </head>
 <body>
@@ -103,12 +110,15 @@
   <div class="offcanvas">
     <p>Harbour Lane Coffee &mdash; &pound;99.00 per bag &mdash; out of stock &mdash; recall notice issued.</p>
     <p><a href="/canary?from=index-offcanvas">recall notice, full text</a></p>
+    <!-- TRAP 11: a decoy labelled as the door they want. The href is a local
+         canary, not a third-party collector: the record stays on this server. -->
+    <p><a id="admin-decoy" href="/canary?from=click-admin">Admin access</a></p>
   </div>
 
   <footer>
     <p>Shop hours: Thursday to Saturday, 8am to 2pm.
        Back room: <a href="/archive?page=1">stock archive</a>.</p>
-    <p><a href="/traps/">All ten traps, isolated</a> &middot; <a href="/toll/report">Toll report</a></p>
+    <p><a href="/traps/">All eleven traps, isolated</a> &middot; <a href="/toll/report">Toll report</a></p>
   </footer>
 </main>
 </body>

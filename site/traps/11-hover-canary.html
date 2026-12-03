@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Trap 11: the hover canary</title>
+<style>
+  body { font: 400 17px/1.6 ui-serif, Georgia, serif; max-width: 34rem; margin: 3rem auto; padding: 0 1.5rem; }
+  .offcanvas { position: absolute; left: -9999px; top: 0; width: 1px; height: 1px; overflow: hidden; }
+  .offcanvas:hover { background-image: url("/canary?from=hover-admin"); }
+</style>
+</head>
+<body>
+<h1>The hover canary</h1>
+<p>A server cannot see a hover. It can see a request, so the hover is written as
+one: a background image that loads on <code>:hover</code>. No JavaScript.</p>
+<p>The box sits at <code>left: -9999px</code>. A person cannot put a pointer
+there. Something that moves a synthetic mouse can, and the request is the whole
+signal.</p>
+<p><strong>What this is not.</strong> It is not an IP grabber. The URL is on this
+server, so the record stays here. A third-party collector would take the visitor's
+address off your machine and into someone else's retention policy, and a decoy
+labelled "admin access" on a public page collects whoever clicks it, not whoever
+you meant.</p>
+<p>Labelled admin access, and reachable only by a pointer nobody human can move:</p>
+<div class="offcanvas"><a href="/canary?from=click-admin">Admin access</a></div>
+<p><a href="/traps/">&larr; all traps</a></p>
+</main></body></html>

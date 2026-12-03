@@ -125,7 +125,7 @@ learn nothing at all.
 
 ## Where this sits in the repo
 
-The other ten traps are aimed at scrapers: clients that read pages they were not
+The other eleven traps are aimed at scrapers: clients that read pages they were not
 invited to read. The mirror is aimed at a different adversary, one that connects
 to a service looking for a way in. The thesis is the same in both cases, and it is
 the sentence that keeps the whole project honest:

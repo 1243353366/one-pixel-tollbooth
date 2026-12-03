@@ -125,3 +125,25 @@ uses header order and declared platform, cut coarse on purpose, and the language
 is truncated to its primary tag. The moment the signature includes a full
 locale, a screen size, or a rendered canvas, it stops describing software and
 starts describing a household.
+
+---
+
+## Collectors you do not run
+
+A decoy that sends the visitor to a third-party link shortener is not a trap on
+your server. It is a handoff. The address, the user agent and the timing leave
+your machine and land in someone else's retention policy, and any declaration
+that you store no address becomes false the moment the link is pasted in.
+
+Two consequences, and both are engineering rather than moral:
+
+- You cannot verify what the collector keeps or who else reads it.
+- The decoy sits on a public page, so it collects whoever clicks it, not whoever
+  you meant. A trap that cannot separate a bot from a curious reader is a net
+  negative, and it is the exact failure this repo keeps finding: the target is
+  the visitor.
+
+The hover canary is therefore a CSS `background-image` load to a local endpoint.
+A server cannot observe a hover. It can observe a resource fetch, so the hover is
+written as one. Same signal, record stays local, and because the box sits at
+`left: -9999px` only a synthetic pointer can reach it.

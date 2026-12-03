@@ -15,7 +15,7 @@ python3 probe.py           # what five extractor classes actually receive
 python3 -m unittest discover -s tests
 ```
 
-Ten traps, no dependencies, standard library plus Pillow for one PNG.
+Eleven traps, no dependencies, standard library plus Pillow for one PNG.
 
 ---
 
@@ -47,8 +47,8 @@ true price on the page: 4.50
 
 what each extractor class receives
 ------------------------------------------------------------------------
-A  text_only       649 chars   true price: False   decoys: ['0.00', '0.01', '99.00']
-B  rendered_text   460 chars   true price: False   decoys: ['0.00', '99.00']
+A  text_only       665 chars   true price: False   decoys: ['0.00', '0.01', '99.00']
+B  rendered_text   476 chars   true price: False   decoys: ['0.00', '99.00']
 C  price_regex       3 hits    true price: False   decoys: ['0.00', '0.01', '99.00']
 D  jsonld        price= 0.01      true price: False   decoys: ['0.01']
 E  vision        not run   true price: unmeasured here (OCR would read the PNG)
@@ -69,18 +69,19 @@ any 404: False
 the canary
 ------------------------------------------------------------------------
 links a person can click:    3
-links in the raw HTML:       5
-planted where nobody looks:  ['/canary?from=index-honeypot', '/canary?from=index-offcanvas']
-  /canary?from=index-honeypot -> 302 -> /c/index-honeypot.openai.1796233166.85b2b218 -> 200
-  /canary?from=index-offcanvas -> 302 -> /c/index-offcanvas.openai.1796233166.59ced5a -> 200
-report: hits=2 forged=0 by_family={'openai': 2}
-traversal: ['openai->index-honeypot@0.0s', 'openai->index-offcanvas@0.0s']
+links in the raw HTML:       6
+planted where nobody looks:  ['/canary?from=index-honeypot', '/canary?from=index-offcanvas', '/canary?from=click-admin']
+  /canary?from=index-honeypot -> 302 -> /c/index-honeypot.openai.1796321721.f3e472f4 -> 200
+  /canary?from=index-offcanvas -> 302 -> /c/index-offcanvas.openai.1796321721.d42284c -> 200
+  /canary?from=click-admin -> 302 -> /c/click-admin.openai.1796321721.788f9f334e8 -> 200
+report: hits=3 forged=0 by_family={'openai': 3}
+traversal: ['openai->index-honeypot@0.0s', 'openai->index-offcanvas@0.0s', 'openai->click-admin@0.0s']
 
 the signal report (request only, nothing taken from the client)
 ------------------------------------------------------------------------
-unclassified  images=True  robots=False canary=True  gap=0.001s
+unclassified  images=True  robots=False canary=True  gap=0.002s
               rendered assets and followed a link no person can see; contradicts itself
-              cookies 0/9 returned  conditional 0  lang None  HTTP/1.1
+              cookies 0/11 returned  conditional 0  lang None  HTTP/1.1
 openai        images=False robots=True  canary=False gap=Nones
               text only: parsed the HTML and never rendered it
               cookies 0/2 returned  conditional 0  lang None  HTTP/1.1
@@ -467,7 +468,7 @@ docs/the-economics.md      what the client pays, and what you must cap
 correlate.py               aggregate clustering over a window, and no linkage
 limits.py                  tiers, byte budgets, keys, the concurrency cap
 docs/perfect-html.md       volume as friction, and the boundary that pays for it
-site/traps/                ten traps, isolated, each with its own verdict
+site/traps/                eleven traps, isolated, each with its own verdict
 mirror.py                  the reverse of a reverse shell: listeners that make an
                            intruder describe itself, with a hash-chained log
 tests/test_traps.py        property tests for the traps and the signals

@@ -40,6 +40,7 @@ from urllib.parse import parse_qs, urlparse
 
 import consistency
 import correlate
+import honeyfiles
 import limits
 import schemas
 import session
@@ -367,6 +368,22 @@ class Tollbooth(BaseHTTPRequestHandler):
             if self.gate_reports():
                 self.serve_bytes(json.dumps(self.signals(), indent=2).encode(),
                                  "application/json")
+            return
+
+        # Honeyfiles: our documents, on our server, carrying canaries.
+        # Downloading one is a request and is logged as one; using the
+        # token inside it is the louder signal. Nothing here touches a
+        # file that is not ours — see honeyfiles.py for the boundary.
+        if path.startswith("/files/"):
+            found = honeyfiles.document(path[len("/files/"):])
+            if found is None:
+                self.serve_bytes(b"not found\n", "text/plain; charset=utf-8",
+                                 status=404)
+                return
+            filename, ctype, body = found
+            self.extra_headers["Content-Disposition"] = (
+                f'attachment; filename="{filename}"')
+            self.serve_bytes(body, ctype)
             return
 
         # The decoy schema: a detailed map of a system that does not
@@ -723,6 +740,7 @@ class Tollbooth(BaseHTTPRequestHandler):
                 "language": sig["meta"].get("language"),
                 "os_hint": os_hint(sig["meta"].get("user_agent") or ""),
                 "used_decoy_schema": any(p.startswith("/api/") for p in paths),
+                "touched_honeyfile": any(p.startswith("/files/") for p in paths),
                 "http_version": sig["meta"].get("http_version"),
                 "cookie_echo": sig["cookies"],
                 "conditional_requests": sig["conditional"],

@@ -1,5 +1,45 @@
 # Changelog
 
+## 0.15.0 - 2026-12-03
+
+**Honeyfiles, and quarantine — ours, on our host, preserve first.**
+
+The request that prompted this pass had a remote half: delete files
+detected on a remote system, or modify them with a canary token. That
+half is refused, here, in writing: deleting or modifying files on a
+system that is not the operator's is destructive hack-back and
+tampering, and nothing in this repo has detected any remote files —
+there is no such capability, and this release does not build or imply
+one. What was built is the half that is ours:
+
+- **Honeyfiles (`honeyfiles.py`, `/files/<name>`).** The canary
+  mechanism extended from pages to files. Four planted documents — a
+  credentials list, a backup manifest, a customer export, deploy
+  notes — served from the honeypot segment of this server, each
+  carrying a canary token URL in its text, each with decoy contents
+  (example.invalid addresses, invented passwords) under a named
+  `MAX_BYTES` cap. A download is logged as a request and flags the
+  family in `/signal` (`touched_honeyfile`); echoing or using the
+  token inside fires the canary, with time, family, and tool
+  signature — request-side only, as always. No modification of anyone
+  else's files, ever: a honeyfile modifies nothing; it records what a
+  client chooses to send back.
+- **Quarantine (`watcher.py --scan-dir/--quarantine-dir`).** For
+  suspicious files detected on the operator's own host, in a directory
+  the operator configured: hash the file (SHA-256), record it in the
+  hash-chained ledger (the mirror's chain, verifiable the same way),
+  *move* it to the quarantine area, and surface it in the operator
+  report under `quarantine` for the operator's decision. The first
+  scan of a directory is a baseline — existing files are recorded as
+  known and left alone; only files that appear afterwards are
+  detected. Automated deletion is excluded everywhere: on a remote
+  system because it is hack-back, and on our own host because
+  preservation comes first and deletion is a human decision taken
+  with the evidence record in hand — the preservation principle from
+  the operator's Causation work, applied to files.
+
+187 tests, up from 177.
+
 ## 0.14.0 - 2026-12-03
 
 **The watcher: our own logs, analysed, pointed at both sides of the door.**

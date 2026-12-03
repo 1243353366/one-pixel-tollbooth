@@ -36,12 +36,14 @@ refused until the operator deals with it.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 import re
+import shutil
 import sys
 import time
-from datetime import datetime
+from datetime import datetime, timezone
 
 import mirror as mirror_mod
 
@@ -52,6 +54,8 @@ MAX_CHANGES = 100      # tooling-change events kept
 MAX_FINDINGS = 100     # self-audit findings kept
 MAX_ARRIVALS = 64      # arrival times kept per cluster (schedule check)
 MAX_PROBED = 200       # distinct paths/ports counted
+MAX_KNOWN_FILES = 512  # files baselined in a watched directory
+MAX_QUARANTINED = 100  # quarantine events kept in the report
 
 ATTRIBUTION = (
     "leads about origin and tooling, not identities and not verdicts: "
@@ -59,6 +63,40 @@ ATTRIBUTION = (
 )
 
 _ACCESS_RE = re.compile(r'"(GET|HEAD|POST) ([^ ]+) [^"]*" (\d{3}) ')
+
+
+def _sha256(path: str) -> str:
+    digest = hashlib.sha256()
+    with open(path, "rb") as fh:
+        for block in iter(lambda: fh.read(65536), b""):
+            digest.update(block)
+    return digest.hexdigest()
+
+
+def quarantine_file(path: str, quarantine_dir: str, ledger_path: str) -> dict:
+    """Preserve first: hash, chain the record, then move — never delete.
+
+    The evidence record exists before the file moves, and it stays
+    verifiable in the same hash chain the mirror uses. What happens to
+    the quarantined copy afterwards is the operator's call.
+    """
+    os.makedirs(quarantine_dir, exist_ok=True)
+    digest = _sha256(path)
+    size = os.path.getsize(path)
+    at = datetime.now(timezone.utc).isoformat(timespec="milliseconds")
+    stamp = at.replace(":", "").replace("-", "").replace(".", "")
+    target = os.path.join(quarantine_dir, f"{stamp}-{os.path.basename(path)}")
+    record = {
+        "kind": "quarantine",
+        "ts": at, "at": at,
+        "original": os.path.abspath(path),
+        "quarantined_to": os.path.abspath(target),
+        "sha256": digest,
+        "bytes": size,
+    }
+    mirror_mod.Ledger(ledger_path).append(record)
+    shutil.move(path, target)
+    return record
 
 
 def _epoch(ts: str | None) -> float | None:
@@ -83,6 +121,9 @@ class Watcher:
         self._port_counts: dict[int, int] = {}
         self._offsets: dict[str, int] = {}
         self.chain_breaks: list[str] = []
+        self._known_files: dict[str, str] = {}
+        self._baselined: set[str] = set()
+        self._quarantined: list[dict] = []
 
     # -- internal helpers -------------------------------------------------
 
@@ -252,6 +293,56 @@ class Watcher:
             self._offsets[path] = fh.tell()
         return processed
 
+    # -- quarantine: our host, our files, preserve first --------------------
+
+    def scan_directory(self, directory: str, quarantine_dir: str,
+                       ledger_path: str) -> list[dict]:
+        """Quarantine files that are new in a directory on *our* host.
+
+        The first scan of a directory is a baseline: what is already
+        there is recorded as known and left alone, because a watcher
+        that quarantines the operator's existing files on first sight
+        is a hazard, not a control. Files that appear afterwards are
+        detected: hashed, recorded in the hash-chained ledger, and
+        *moved* to the quarantine area — never deleted, here or
+        anywhere else. Deletion is the operator's decision, taken with
+        the evidence record in hand; the report surfaces every
+        quarantined file for exactly that decision. Nothing in this
+        function touches any other machine.
+        """
+        moved: list[dict] = []
+        if not os.path.isdir(directory):
+            return moved
+        ledger_abs = os.path.abspath(ledger_path)
+        quarantine_abs = os.path.abspath(quarantine_dir)
+        first_scan = directory not in self._baselined
+        for name in sorted(os.listdir(directory)):
+            path = os.path.join(directory, name)
+            absolute = os.path.abspath(path)
+            if (not os.path.isfile(path) or os.path.islink(path)
+                    or absolute == ledger_abs
+                    or absolute.startswith(quarantine_abs + os.sep)):
+                continue
+            digest = _sha256(path)
+            if absolute in self._known_files:
+                continue
+            self._known_files[absolute] = digest
+            if len(self._known_files) > MAX_KNOWN_FILES:
+                self._known_files.pop(next(iter(self._known_files)))
+            if first_scan:
+                continue
+            record = quarantine_file(path, quarantine_dir, ledger_path)
+            self._quarantined.append(record)
+            del self._quarantined[:-MAX_QUARANTINED]
+            self._pattern("file_quarantined", record["at"], absolute)
+            self._finding(
+                "file_quarantined",
+                f"{absolute} (sha256 {digest[:12]}…) moved to "
+                f"{record['quarantined_to']} for the operator's decision")
+            moved.append(record)
+        self._baselined.add(directory)
+        return moved
+
     # -- the report ---------------------------------------------------------
 
     def report(self) -> dict:
@@ -291,6 +382,7 @@ class Watcher:
                 "findings": list(self._findings),
                 "chain_breaks": list(self.chain_breaks),
             },
+            "quarantine": list(self._quarantined),
         }
 
 
@@ -327,11 +419,28 @@ def main() -> int:
     parser.add_argument("--out", help="write the report here (default: stdout)")
     parser.add_argument("--watch", type=float, default=0,
                         help="seconds between reports; 0 runs once")
+    parser.add_argument("--scan-dir",
+                        help="directory on this host to watch for new files")
+    parser.add_argument("--quarantine-dir",
+                        help="where detected files are moved (never deleted)")
     args = parser.parse_args()
 
+    ledger_path = None
+    if args.scan_dir:
+        if not args.quarantine_dir:
+            parser.error("--scan-dir requires --quarantine-dir")
+        ledger_path = os.path.join(args.quarantine_dir, "quarantine.jsonl")
+
     watcher = load_watcher(args.mirror, args.access, args.signal, args.report)
+    if args.scan_dir:
+        # Baseline first, in one-shot mode too: existing files are
+        # known, not detected. Detection starts with the next scan.
+        watcher.scan_directory(args.scan_dir, args.quarantine_dir, ledger_path)
     while True:
         if args.watch:
+            if args.scan_dir:
+                watcher.scan_directory(args.scan_dir, args.quarantine_dir,
+                                       ledger_path)
             if args.mirror and os.path.exists(args.mirror):
                 # Re-verify before trusting new lines. The check is
                 # linear in the log; that is the price of the chain,

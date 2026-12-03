@@ -493,6 +493,27 @@ chain — in which case the log's records are refused, not analysed. It
 is the checker idea applied to this repo: the findings are ours to fix,
 and they are the part of the report that matters most.
 
+Two more pieces follow from the same machinery, and their boundary is
+the whole point (0.15.0). **Honeyfiles** (`/files/…`) are documents of
+ours, planted on our own server — a credentials list, a backup
+manifest, an export — each carrying a canary token in its text.
+Downloading one is logged as a request; using the token inside it
+fires the canary. That is the canary mechanism extended from pages to
+files, and it stops there: deleting or modifying files on a system
+that is not the operator's is destructive hack-back and tampering, it
+is not built, and nothing in this repo detects "remote files" to act
+on — there is no such capability and none is implied. And when the
+watcher detects a suspicious file on **our own host**, in a directory
+the operator told it to watch, the workflow is **quarantine, never
+deletion**: hash the file, record it in the hash-chained ledger, move
+it to a quarantine area, and surface it in the operator report for a
+human decision. The first scan of a directory is a baseline, not a
+raid — existing files are known, not seized. Preserve first, delete
+second, and the deleting, if it ever happens, is a person acting on
+their own files with the evidence record in hand. That is the
+preservation principle this operator already works by elsewhere,
+applied here.
+
 ## The mirror: the reverse of a reverse shell
 
 The traps above are aimed at scrapers. A different adversary connects to a
@@ -624,6 +645,10 @@ watcher.py                 tails our own logs (chain verified first) and
                            tollbooth's own weaknesses (0.14.0)
 tests/test_watcher.py      the watcher: clusters, changes, patterns, and
                            the self-audit pointed at us
+honeyfiles.py              our documents, carrying canaries: credentials,
+                           a backup manifest, an export, deploy notes (0.15.0)
+tests/test_honeyfiles.py   honeyfiles, and quarantine on our own host:
+                           hash, chain, move, ask — never delete
 pyproject.toml             Python >= 3.11, no runtime dependencies, Pillow
                            as an optional tools extra
 Makefile                   make check runs the suite and the smoke run

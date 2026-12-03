@@ -33,57 +33,7 @@ writing:
 This is inspection of traffic addressed to us, on our machine, over a
 connection the client opened. The boundary is where looking stops.
 
-## 0.18.0 - 2026-12-03
-
-**The assistant's suggested additions, approved by the operator — and
-a merge.**
-
-Four suggestions were made during the day's passes and approved by
-the operator ("Add things on your suggestion", 2026-12-03). The first
-— boundary inspection — is 0.17.0 above. The other three land here:
-
-- **`linecheck.py` — the line, checked mechanically.** In the spirit
-  of the operator's Causation code-review preference (hunt missing
-  tests and untested assumptions, not just failures), a stdlib AST
-  scanner reads this repo's own production code and fails on the
-  forbidden side of the line: external URL literals in code (docstrings
-  excluded — the docs *talk about* Grabify; the code never points at
-  it), outbound connection calls in server-side modules, exec/eval/
-  os.system/subprocess, hard-coded sleeps past a named ceiling,
-  `while True` outside an operator `main()`, and any decoy schema path
-  wired into server.py. It also *flags* — report only — public
-  functions no test names (22 at this release, mostly consistency
-  helpers exercised indirectly through the CHECKS table). Legitimate
-  exceptions are named in its ALLOWLIST with reasons and printed as
-  reviewed, never silent: probe.py's local urlopen/subprocess (it is
-  the operator's client simulator) and its GPTBot user-agent string.
-  `make check` now runs it between the tests and the smoke run.
-  Current verdict: 0 violations.
-- **Log retention, named and enforced.** `watcher.RETENTION_DAYS = 30`.
-  Every watcher report states the window it operated under;
-  `watcher.py --prune` rotates lapsed lines out of the mirror and
-  access logs (both formats parsed; undated lines are kept — pruning
-  never silently eats a record it cannot date).
-- **Shareable redacted reports.** `watcher.py --redact` (or
-  `report(redact=True)`) replaces every peer address with a stable
-  hash label (`peer-<sha256[:12]>`) — in keys, values, and detail
-  strings — so a report can be shared as evidence of tooling and
-  behaviour without handing out raw addresses. The local report keeps
-  the addresses; the attribution caveat prints on both, which is the
-  point of sharing carefully (constraint 1).
-
-**The merge.** While 0.17.0 waited on its push approval, the repo
-moved: trap-11 inventory corrections (890ef3c), a lighter README
-rewrite (a84f8e9), and a documentation-only process/EDR/exit map
-(bcc14b4). The stale push was cancelled rather than repeated, 0.17.0
-was rebased onto the new head, and this release is the combined tree.
-The README rewrite had dropped two exact phrases the inventory tests
-pin ("**23 arrive in the request**", "12 of those checks"); both are
-restored, in the new README's own words around them. No parallel work
-was overwritten — the 0.12.0 lesson, applied before the fact this time.
-
-219 tests, all passing, linecheck clean, smoke green — verified from
-a fresh clone of this combined tree.
+203 tests, up from 197.
 
 ## 0.16.0 - 2026-12-03
 

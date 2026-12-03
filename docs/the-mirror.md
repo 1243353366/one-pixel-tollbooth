@@ -131,3 +131,32 @@ to a service looking for a way in. The thesis is the same in both cases, and it 
 the sentence that keeps the whole project honest:
 
 **Observe what arrives. Never go and get it.**
+
+---
+
+## Boundary inspection (0.17.0)
+
+The mirror's rule has always been: observe what arrives, never go and
+get it. A request arrived in the main chat to inspect processes on the
+remote machine — "just inspect, don't touch; looking isn't illegal."
+It is not built, and this section records why, because the distinction
+is the mirror's whole design.
+
+A process list is not in the traffic. Nothing a client sends to a
+honeypot port contains its processes; reading them would require
+access to the client's system, and read-only access without
+authorization is still unauthorized access — "just looking" does not
+cure it, the same way read-only access to someone else's file system
+would not. There is no feature here called remote process inspection,
+and none is implied.
+
+What was built instead is **boundary inspection**: the full traffic at
+our side of the wire, both directions. A sentinel connection's record
+now carries the complete inbound payload a client sent to our ports —
+up to a named cap (`MAX_RECORD_BYTES`), with the total counted and any
+truncation flagged in the record, never silent — the arrival timing,
+and the egress side: what we sent back (greeting, response, byte
+counts) and why the connection closed. Inspection of traffic addressed
+to us, on our machine, of a connection the client opened. The line
+does not move: we look at what arrives at the boundary, and the
+boundary is where looking stops.

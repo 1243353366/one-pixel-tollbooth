@@ -121,7 +121,12 @@ class MirrorTests(unittest.TestCase):
              # how long it was held, how it left, the arrival pacing of
              # what it sent, and the OS it declared. All observed here;
              # nothing from anywhere else.
-             "held_s", "exit", "held", "arrival_gaps_s", "os_hint"},
+             "held_s", "exit", "held", "arrival_gaps_s", "os_hint",
+             # 0.17.0: boundary inspection — the complete payload under
+             # its cap (truncation flagged, never silent), and the
+             # egress side: what we sent back, and why we closed.
+             "payload_hex", "payload_bytes", "payload_truncated",
+             "egress_bytes", "egress_hex", "close_reason"},
         )
 
     # -- the chain -------------------------------------------------------

@@ -57,6 +57,12 @@ MAX_PROBED = 200       # distinct paths/ports counted
 MAX_KNOWN_FILES = 512  # files baselined in a watched directory
 MAX_QUARANTINED = 100  # quarantine events kept in the report
 
+# Log retention (0.18.0): named, finite, and stated in every report.
+# --prune rotates lines older than the window out of a log file; the
+# window is short on purpose — the watcher needs recent behaviour,
+# not an archive of visitors.
+RETENTION_DAYS = 30
+
 ATTRIBUTION = (
     "leads about origin and tooling, not identities and not verdicts: "
     "a cluster is a shape in our own logs, and a shape is not a person. "
@@ -110,6 +116,61 @@ def _epoch(ts: str | None) -> float | None:
         return None
 
 
+def redact_peer(peer: str) -> str:
+    """A stable, shareable label for a peer: same peer, same label in
+    every report, with no address in it."""
+    digest = hashlib.sha256(peer.encode("utf-8")).hexdigest()[:12]
+    return f"peer-{digest}"
+
+
+def prune_lines(lines: list[str], retention_days: int,
+                now: datetime | None = None) -> tuple[list[str], int]:
+    """Drop timestamped log lines older than the retention window.
+
+    Understands the two formats this repo writes: mirror JSONL (an ISO
+    ``ts`` field) and the server's access log (``[dd/Mon/yyyy:...]``).
+    Lines with no readable timestamp are kept — pruning never silently
+    eats a record it cannot date.
+    """
+    now = now or datetime.now(timezone.utc)
+    cutoff = now.timestamp() - retention_days * 86400
+    kept: list[str] = []
+    removed = 0
+    for line in lines:
+        stamp: float | None = None
+        text = line.strip()
+        if text.startswith("{"):
+            try:
+                stamp = datetime.fromisoformat(
+                    json.loads(text)["ts"]).timestamp()
+            except (ValueError, KeyError, TypeError):
+                stamp = None
+        elif text.startswith("["):
+            try:
+                stamp = datetime.strptime(
+                    text[1:27], "%d/%b/%Y:%H:%M:%S %z").timestamp()
+            except ValueError:
+                stamp = None
+        if stamp is not None and stamp < cutoff:
+            removed += 1
+        else:
+            kept.append(line)
+    return kept, removed
+
+
+def prune_file(path: str, retention_days: int = RETENTION_DAYS) -> int:
+    """Rotate a log file in place; returns how many lines lapsed."""
+    if not os.path.exists(path):
+        return 0
+    with open(path, encoding="utf-8", errors="replace") as fh:
+        lines = fh.readlines()
+    kept, removed = prune_lines(lines, retention_days)
+    if removed:
+        with open(path, "w", encoding="utf-8") as fh:
+            fh.writelines(kept)
+    return removed
+
+
 class Watcher:
     """Bounded, incremental, and offline. Feed it lines; ask for a report."""
 
@@ -126,6 +187,7 @@ class Watcher:
         self._known_files: dict[str, str] = {}
         self._baselined: set[str] = set()
         self._quarantined: list[dict] = []
+        self.retention_days = RETENTION_DAYS
 
     # -- internal helpers -------------------------------------------------
 
@@ -184,6 +246,9 @@ class Watcher:
 
         if rec.get("bytes", 0) == 0:
             self._pattern("silent_probe", at, peer)
+        if rec.get("payload_truncated"):
+            self._pattern("payload_over_cap", at,
+                          f"{peer} sent more than the record cap")
         if exit_kind == "dropped_rst":
             self._pattern("rst_drop", at, peer)
         if exit_kind == "held_full_window":
@@ -347,7 +412,35 @@ class Watcher:
 
     # -- the report ---------------------------------------------------------
 
-    def report(self) -> dict:
+    def report(self, redact: bool = False) -> dict:
+        data = self._report()
+        if redact:
+            data = self._redacted(data)
+        return data
+
+    def _redacted(self, data: dict) -> dict:
+        """The shareable version: every peer address replaced by its
+        stable hash label, everywhere it appears — keys, values, and
+        inside detail strings. The attribution caveat stays; it is
+        the point of sharing carefully."""
+        peers = sorted(self._peers, key=len, reverse=True)
+
+        def walk(obj):
+            if isinstance(obj, dict):
+                return {walk(k): walk(v) for k, v in obj.items()}
+            if isinstance(obj, list):
+                return [walk(v) for v in obj]
+            if isinstance(obj, str):
+                for peer in peers:
+                    obj = obj.replace(peer, redact_peer(peer))
+                return obj
+            return obj
+
+        out = walk(data)
+        out["redacted"] = True
+        return out
+
+    def _report(self) -> dict:
         clusters = []
         for cluster in self._clusters.values():
             arrivals = cluster["arrivals"]
@@ -385,6 +478,11 @@ class Watcher:
                 "chain_breaks": list(self.chain_breaks),
             },
             "quarantine": list(self._quarantined),
+            "retention": {
+                "days": self.retention_days,
+                "note": "logs older than the window are the operator's "
+                        "to delete; watcher.py --prune rotates them out",
+            },
         }
 
 
@@ -425,7 +523,19 @@ def main() -> int:
                         help="directory on this host to watch for new files")
     parser.add_argument("--quarantine-dir",
                         help="where detected files are moved (never deleted)")
+    parser.add_argument("--redact", action="store_true",
+                        help="shareable report: peer addresses replaced "
+                             "by stable hash labels")
+    parser.add_argument("--prune", action="store_true",
+                        help="rotate --mirror/--access lines older than "
+                             "the retention window before reporting")
     args = parser.parse_args()
+    if args.prune:
+        for path in (args.mirror, args.access):
+            if path:
+                removed = prune_file(path)
+                print(f"pruned {removed} lapsed line(s) from {path}",
+                      file=sys.stderr)
 
     ledger_path = None
     if args.scan_dir:
@@ -457,7 +567,7 @@ def main() -> int:
                     watcher.tail(args.mirror, "mirror")
             if args.access:
                 watcher.tail(args.access, "access")
-        text = json.dumps(watcher.report(), indent=2)
+        text = json.dumps(watcher.report(redact=args.redact), indent=2)
         if args.out:
             with open(args.out, "w", encoding="utf-8") as fh:
                 fh.write(text + "\n")

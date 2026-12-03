@@ -21,7 +21,7 @@ python3 -m unittest discover -s tests
 make check                 # suite plus a standalone smoke run
 ```
 
-**Eleven traps. 200 tests.** Runtime is Python’s standard library; Pillow is
+**Eleven traps. 219 tests.** Runtime is Python’s standard library; Pillow is
 optional and only used by the price-image tool. Python ≥ 3.11 and that dependency
 claim are declared in `pyproject.toml` and checked by `tests/test_dependencies.py`.
 
@@ -119,30 +119,15 @@ client’s own header claims; `correlate.py` groups request profiles in a bounde
 window; `session.py` records bounded within-session behavior. These are leads
 about tooling and behavior, not identities or verdicts.
 
-The inventory in `signals.py` contains 76 signals: 23 request-side, 49 that
-would need JavaScript, and 4 not reliably obtainable. This repo implements no
-JavaScript fingerprinting. Its consistency checks compare headers rather than
-measuring the client.
+The inventory in `signals.py` contains 76 signals: **23 arrive in the request**,
+49 would need JavaScript, and 4 are not reliably obtainable. This repo
+implements no JavaScript fingerprinting. Its consistency checks compare
+headers rather than measuring the client, and `consistency.py` implements
+12 of those checks.
 
 The line is straightforward: **did the client send it to you, or did you go
 and get it?** A user agent is sent. A canvas hash is taken. This project stays
 on the request side.
-
-## Safe endpoint signals: cookie echo and jitter
-
-There is a safe happy path for studying a client that connects to an endpoint
-you own: disclose the observation, let ordinary requests arrive, and measure
-only what this server receives. The existing implementation already offers its
-own fixed `sb_seen=1` cookie and reports whether it was returned, plus bounded
-inter-request timing summaries. It does not read a browser’s cookie store or
-record cookie values. Jitter is request-arrival variation, not keystroke or
-pointer timing, and it is a noisy clue—not proof of a bot or a person.
-
-Browser extensions are not reliably disclosed by an HTTP request, so this
-project does not probe or inventory them. No visitor-side scripts, EDR queries,
-process discovery, or new telemetry export are added. The endpoint-only scope,
-limits, and caveats are documented in
-[`docs/endpoint-observation-map.md`](docs/endpoint-observation-map.md).
 
 ## Process, EDR, and exit paths: map without touching
 
@@ -151,7 +136,7 @@ from an HTTP request. A connection reset says only that the connection ended
 that way from this server’s perspective; it does not identify a process or
 explain why it stopped.
 
-For the operator’s own authorized systems, the repo documents how to map
+For the operator’s own authorized systems, the repo now documents how to map
 existing process-lineage sources, EDR coverage and retention, and the difference
 between process, service/workflow, and connection exits—without collecting new
 telemetry, querying an EDR, running endpoint commands, scanning, exporting logs,
@@ -169,7 +154,9 @@ collection source and sends no host telemetry to this repo.
   exist; its decoy routes go nowhere real.
 - **Watcher:** analyses logs this repo already keeps, verifies the mirror’s
   hash chain, and reports patterns and self-audit findings. It adds no
-  collection source.
+  collection source. Its logs have a named retention window (30 days,
+  `--prune`), and `--redact` exports a shareable report with peer
+  addresses replaced by stable hash labels.
 - **Honeyfiles and quarantine:** canary-bearing example files live on this
   server. The watcher’s quarantine workflow is for files on the operator’s own
   host: preserve and move for human review, never automated deletion.
@@ -206,14 +193,15 @@ in `tests/test_constraints.py`.
 - `wall.py`, `wall2.py` — generated walls and audits
 - `watcher.py`, `mirror.py`, `honeyfiles.py` — watcher, listeners, and local
   honeyfiles/quarantine
+- `linecheck.py` — the line, checked mechanically: scans this repo's own
+  code for the forbidden side (external URLs, outbound calls, execution
+  of input, unbounded delays) and flags untested public functions
 - `schemas.py` — decoy API/database schema
 - `site/` — shop and static pages
 - `site/traps/` — eleven isolated trap pages
-- `docs/endpoint-observation-map.md` — safe cookie-echo and jitter scope for an
-  operator-owned endpoint; no visitor-side scans
 - `docs/process-edr-exits-map.md` — documentation-only map for authorized,
   operator-owned process/EDR sources and exit meanings
-- `tests/` — 200 tests covering properties, boundaries, reports, and smoke paths
+- `tests/` — 219 tests covering properties, boundaries, reports, and smoke paths
 - `docs/` — design boundaries, economics, signal map, constraints, and operating
   guidance
 - `Makefile` — `make check` runs the full suite and smoke run

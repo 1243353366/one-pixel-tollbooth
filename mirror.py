@@ -52,6 +52,15 @@ MAX_WINDOW_S = 30.0
 MAX_CONCURRENT_HOLDS = 8
 FULL_HOUSE_WINDOW_S = 0.5
 
+# Boundary inspection caps (0.17.0). A record may carry the complete
+# inbound payload — up to MAX_RECORD_BYTES of it. Past the cap the
+# record keeps counting (bytes_received) and flags the truncation;
+# it never silently pretends the payload was smaller than it was.
+# Receiving itself is capped too, so one connection cannot make the
+# mirror buffer without bound.
+MAX_RECORD_BYTES = 8192
+MAX_RECEIVE_BYTES = 65536
+
 # A honeypot rarely runs on the default port, so the service is separate from
 # the port it listens on. Keying behaviour off the number meant SSH on 2222
 # sent no banner and captured nothing, which is a quiet way to learn nothing.
@@ -202,10 +211,12 @@ class MirrorHandler(socketserver.BaseRequestHandler):
     def _handle(self, sock, service, window, started, held_slot) -> None:
         sock.settimeout(window)
 
+        sent = b""
         greeting = GREETINGS.get(service, b"")
         if greeting:
             try:
                 sock.sendall(greeting)
+                sent += greeting
             except OSError:
                 return
 
@@ -219,11 +230,17 @@ class MirrorHandler(socketserver.BaseRequestHandler):
         # here. Nothing is captured anywhere else, and the gaps classify
         # pacing (machine-even vs human-irregular); they are not a
         # biometric and identify no person.
+        # Boundary inspection: both directions at our side of the wire.
+        # Inbound — the complete payload addressed to us, under the cap.
+        # Egress — what we sent back, counted the same way. Nothing is
+        # fetched from the client's system; a process list is not in
+        # this traffic, and inspecting one would mean access to their
+        # machine, which read-only framing does not authorize.
         raw = b""
         arrivals: list[float] = []
         exit_kind = "held_full_window"
         deadline = started + window
-        while len(raw) < 2048:
+        while len(raw) < MAX_RECEIVE_BYTES:
             remaining = deadline - time.time()
             if remaining <= 0:
                 break
@@ -265,6 +282,21 @@ class MirrorHandler(socketserver.BaseRequestHandler):
         text = printable(raw) if service in TEXT_SERVICES else ""
         banner = ssh_client_banner(raw) if service == "ssh" else None
         peer = self.client_address[0]
+        kept = raw[:MAX_RECORD_BYTES]
+
+        response = b""
+        if service == "http" and raw:
+            response = (
+                b"HTTP/1.1 401 Unauthorized\r\n"
+                b"Server: nginx\r\n"
+                b"WWW-Authenticate: Basic realm=\"admin\"\r\n"
+                b"Content-Length: 0\r\nConnection: close\r\n\r\n"
+            )
+            try:
+                sock.sendall(response)
+                sent += response
+            except OSError:
+                pass
 
         record = {
             "ts": datetime.now(timezone.utc).isoformat(timespec="milliseconds"),
@@ -281,19 +313,15 @@ class MirrorHandler(socketserver.BaseRequestHandler):
             "held": bool(held_slot),
             "arrival_gaps_s": gaps,
             "os_hint": os_hint,
+            # The boundary, both directions, under the named cap.
+            "payload_hex": kept.hex(),
+            "payload_bytes": len(kept),
+            "payload_truncated": len(raw) > len(kept),
+            "egress_bytes": len(sent),
+            "egress_hex": sent[:MAX_RECORD_BYTES].hex(),
+            "close_reason": exit_kind,
         }
         self.server.ledger.append(record)  # type: ignore[attr-defined]
-
-        if service == "http" and raw:
-            try:
-                sock.sendall(
-                    b"HTTP/1.1 401 Unauthorized\r\n"
-                    b"Server: nginx\r\n"
-                    b"WWW-Authenticate: Basic realm=\"admin\"\r\n"
-                    b"Content-Length: 0\r\nConnection: close\r\n\r\n"
-                )
-            except OSError:
-                pass
         # No command loop. No shell. The connection ends here, by design.
 
 

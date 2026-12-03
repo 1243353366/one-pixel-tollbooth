@@ -324,6 +324,42 @@ On hiding it in a boring environment: the instinct is right and the object is
 wrong. A boring page is a good honeypot because it has no tells. Hide the bait,
 disclose the logging.
 
+## The mirror: the reverse of a reverse shell
+
+The traps above are aimed at scrapers. A different adversary connects to a
+service looking for a way in, and that one is worth inverting too.
+
+A reverse shell is a victim connecting back to an attacker. `mirror.py` flips the
+direction of *description*, not of access: they connect expecting a victim, and
+the connection makes them describe themselves. Four listeners greet like SSH,
+telnet, RDP and an admin panel, capture the first bytes, and close.
+
+```
+$ python3 mirror.py --report
+127.0.0.1  4 connection(s)
+  17:41:51.362  :2222  ssh   scripted SSH client (libssh2)  SSH-2.0-libssh2_1.11.0
+  17:41:51.513  :2222  ssh   OpenSSH client                 SSH-2.0-OpenSSH_9.6
+  17:41:51.664  :8080  http  zgrab, the Censys scanner      GET /admin HTTP/1.1..
+  17:41:51.965  :2222  ssh   unrecognised                   (said nothing)
+chain intact
+```
+
+Four connections in 600 milliseconds is the second finding: no person sweeps three
+ports while announcing three different clients. Timestamps are millisecond
+resolution for that reason.
+
+Nobody gets a shell on anybody. There is no command loop, no authentication, and
+no connection back, and `test_it_never_answers_a_command` asserts it: send `id`
+and the socket returns nothing, because there is nothing on the other side to
+answer. A "reverse reverse shell" that actually returned a shell would be a
+counterattack, which is a crime rather than a technique.
+
+The log is a hash chain, so editing a record breaks it and the file stays
+evidence rather than notes. [docs/the-mirror.md](docs/the-mirror.md) has the
+ceiling: you learn their client software, tooling, timing and origin, and you
+cannot learn their host, because that needs access this deliberately does not
+have.
+
 ## The bill nobody itemises
 
 Every trap that works against an extractor works against somebody else too.
@@ -377,8 +413,12 @@ site/price.png             the real price, as pixels
 site/robots.txt            disallows the trap, because a trap in robots.txt is abuse
 docs/the-line.md           the boundary between anti-scraping and recon, per signal
 docs/signal-map.md         every fingerprinting signal, sorted by provenance
+docs/the-mirror.md         the reverse shell inversion, and where it stops
 site/traps/                ten traps, isolated, each with its own verdict
-tests/test_traps.py        18 property tests
+mirror.py                  the reverse of a reverse shell: listeners that make an
+                           intruder describe itself, with a hash-chained log
+tests/test_traps.py        property tests for the traps and the signals
+tests/test_mirror.py       property tests for the mirror and its chain
 tools/make_price_png.py    regenerates the price image
 ```
 

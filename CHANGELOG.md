@@ -1,5 +1,35 @@
 # Changelog
 
+## 0.6.0 - 2026-12-03
+
+**mirror.py**: the reverse of a reverse shell.
+
+An intruder connects to a service that is not real, and the connection makes the
+intruder describe itself. Four listeners greet like SSH, telnet, RDP and an admin
+panel, capture the first bytes, and close. The SSH client banner alone names the
+tooling family, which is the payoff: `libssh2` is a script, `Go` is a library,
+`zgrab` is a scanner with a name.
+
+The inversion is in the direction of description, not of access. No command loop,
+no authentication, no connection back. The record is hash-chained, so editing a
+line breaks it and the file is evidence rather than notes.
+
+Findings from the pre-push review, fixed in the same pass:
+
+- **Behaviour was keyed to the port number, not the service.** Running SSH on
+  2222, which is what a honeypot actually does, sent no greeting and captured
+  nothing, and reported every connection as unrecognised. The live smoke test
+  caught it; the unit tests could not, because they used the default ports. The
+  service is now declared separately, as `--ports 2222:ssh`.
+- **The unit tests all used default ports**, which is why the bug above survived
+  them. They now start a mirror by service on an ephemeral port.
+- **Tests read the log immediately after closing a socket**, which raced the
+  handler that writes the record. They poll now.
+
+Deliberately not built: any response beyond a greeting, and any connection back.
+A mirror that touched the other side would be a counterattack, and
+docs/the-mirror.md says so in a table rather than a paragraph.
+
 ## 0.5.0 - 2026-12-02
 
 **signals.py**, and the last of the request-side signals implemented.

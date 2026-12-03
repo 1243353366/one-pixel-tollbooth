@@ -1,0 +1,351 @@
+#!/usr/bin/env python3
+"""
+mirror - the reverse of a reverse shell.
+
+A reverse shell is a victim connecting back out to an attacker. This is the
+other direction. An intruder connects to a service that is not real, and the
+connection makes the intruder describe itself: its client software, its tooling,
+its timing, its payload. Nothing is sent back except a greeting. Nothing is
+executed, nothing is authenticated, nothing is connected to.
+
+The rule is the same one that governs /signal, and here it is easier to state:
+everything in the record was sent to this port by whoever chose to connect. The
+mirror never goes and gets anything. The moment it did, it would stop being a
+mirror and start being a counterattack, which is a different activity with a
+different legal name.
+
+The log is a hash chain. A record that has been edited breaks the chain, so the
+file is evidence rather than notes.
+
+    python3 mirror.py                    # 127.0.0.1, ports 22 23 3389 8080
+    python3 mirror.py --window 5         # hold each connection 5s
+    python3 mirror.py --report           # what they exposed about themselves
+    python3 mirror.py --verify           # check the chain
+
+Read docs/the-mirror.md before binding this anywhere but loopback.
+"""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import os
+import socket
+import socketserver
+import sys
+import threading
+import time
+from datetime import datetime, timezone
+
+DEFAULT_PORTS = (22, 23, 3389, 8080)
+
+# A honeypot rarely runs on the default port, so the service is separate from
+# the port it listens on. Keying behaviour off the number meant SSH on 2222
+# sent no banner and captured nothing, which is a quiet way to learn nothing.
+SERVICE_BY_PORT = {22: "ssh", 23: "telnet", 3389: "rdp", 8080: "http", 80: "http",
+                   443: "http", 2222: "ssh", 2323: "telnet"}
+
+# Sent immediately on connect, because that is what the real service does.
+# The SSH greeting is deliberately generic; a distinctive one is a tell.
+GREETINGS = {
+    "ssh": b"SSH-2.0-OpenSSH_9.6p1 Ubuntu-3ubuntu13\r\n",
+    "telnet": b"\r\nUbuntu 24.04 LTS\r\nlogin: ",
+    "rdp": bytes.fromhex("0300001300d00000123400021f080002000000"),
+    "http": b"",
+}
+
+# Their client software names itself in the first bytes. These are the tells.
+# Order matters: libssh2 is also "SSH-2.0", so it must be tested before OpenSSH.
+TOOL_SIGNATURES: tuple[tuple[str, str], ...] = (
+    ("libssh2", "scripted SSH client (libssh2)"),
+    ("paramiko", "Paramiko, Python SSH library"),
+    ("asyncssh", "AsyncSSH, Python"),
+    ("golang", "Go SSH library"),
+    ("go/", "Go SSH library"),
+    ("zgrab", "zgrab, the Censys scanner"),
+    ("masscan", "masscan"),
+    ("nmap", "Nmap"),
+    ("nse", "Nmap scripting engine"),
+    ("hydra", "Hydra"),
+    ("medusa", "Medusa"),
+    ("putty", "PuTTY"),
+    ("openssh", "OpenSSH client"),
+    ("dropbear", "Dropbear"),
+    ("curl/", "curl"),
+    ("python-requests", "python-requests"),
+    ("go-http-client", "Go HTTP client"),
+    ("axios", "axios, Node"),
+    ("zgrab", "zgrab"),
+    ("nikto", "Nikto"),
+    ("gobuster", "gobuster"),
+    ("sqlmap", "sqlmap"),
+)
+
+# Services whose first bytes are ASCII text worth quoting in a report.
+TEXT_SERVICES = ("ssh", "telnet", "http")
+
+
+def classify(text: str) -> str:
+    low = text.lower()
+    for token, name in TOOL_SIGNATURES:
+        if token in low:
+            return name
+    return "unrecognised"
+
+
+def ssh_client_banner(raw: bytes) -> str | None:
+    """The client's own identification string, per RFC 4253 section 4.2."""
+    for line in raw.split(b"\r\n"):
+        if line.startswith(b"SSH-"):
+            return line.decode("utf-8", "replace")[:120]
+    return None
+
+
+def printable(raw: bytes, limit: int = 120) -> str:
+    return "".join(chr(b) if 32 <= b < 127 else "." for b in raw[:limit])
+
+
+class Ledger:
+    """Append-only, hash-chained JSONL. Editing a line breaks the chain."""
+
+    def __init__(self, path: str) -> None:
+        self.path = path
+        self.lock = threading.Lock()
+        self.prev, self.n = self._tail()
+
+    def _tail(self) -> tuple[str, int]:
+        if not os.path.exists(self.path):
+            return "0" * 64, 0
+        last = None
+        count = 0
+        with open(self.path, encoding="utf-8") as fh:
+            for line in fh:
+                if line.strip():
+                    last = line
+                    count += 1
+        if last is None:
+            return "0" * 64, 0
+        try:
+            return json.loads(last)["hash"], count
+        except (json.JSONDecodeError, KeyError):
+            return "0" * 64, count
+
+    @staticmethod
+    def _digest(record: dict) -> str:
+        payload = {k: v for k, v in record.items() if k != "hash"}
+        blob = json.dumps(payload, sort_keys=True, separators=(",", ":"))
+        return hashlib.sha256(blob.encode()).hexdigest()
+
+    def append(self, record: dict) -> dict:
+        with self.lock:
+            record["n"] = self.n + 1
+            record["prev"] = self.prev
+            record["hash"] = self._digest(record)
+            with open(self.path, "a", encoding="utf-8") as fh:
+                fh.write(json.dumps(record, sort_keys=True) + "\n")
+            self.prev, self.n = record["hash"], self.n + 1
+            return record
+
+
+def verify(path: str) -> tuple[bool, list[str]]:
+    """Recompute every hash and check every link. Returns ok, problems."""
+    problems: list[str] = []
+    prev = "0" * 64
+    if not os.path.exists(path):
+        return False, [f"{path} does not exist"]
+    with open(path, encoding="utf-8") as fh:
+        for i, line in enumerate(fh, 1):
+            if not line.strip():
+                continue
+            try:
+                record = json.loads(line)
+            except json.JSONDecodeError:
+                problems.append(f"line {i}: not JSON")
+                continue
+            claimed = record.get("hash")
+            actual = Ledger._digest(record)
+            if claimed != actual:
+                problems.append(f"line {i}: record edited (hash mismatch)")
+            if record.get("prev") != prev:
+                problems.append(f"line {i}: chain broken at prev")
+            prev = claimed or ""
+    return not problems, problems
+
+
+class MirrorHandler(socketserver.BaseRequestHandler):
+    def handle(self) -> None:
+        sock: socket.socket = self.request
+        service = self.server.service  # type: ignore[attr-defined]
+        window = self.server.window  # type: ignore[attr-defined]
+        sock.settimeout(window)
+
+        greeting = GREETINGS.get(service, b"")
+        if greeting:
+            try:
+                sock.sendall(greeting)
+            except OSError:
+                return
+
+        raw = b""
+        deadline = time.time() + window
+        while len(raw) < 2048 and time.time() < deadline:
+            try:
+                chunk = sock.recv(512)
+            except (TimeoutError, OSError):
+                break
+            if not chunk:
+                break
+            raw += chunk
+            if service == "http" and b"\r\n\r\n" in raw:
+                break
+            if service == "ssh" and b"\n" in raw:
+                break
+
+        text = printable(raw) if service in TEXT_SERVICES else ""
+        banner = ssh_client_banner(raw) if service == "ssh" else None
+        peer = self.client_address[0]
+
+        record = {
+            "ts": datetime.now(timezone.utc).isoformat(timespec="milliseconds"),
+            "peer": peer,
+            "port": self.server.port,  # type: ignore[attr-defined]
+            "service": service,
+            "bytes": len(raw),
+            "banner": banner,
+            "tool": classify(banner or text),
+            "preview": text,
+            "first_hex": raw[:48].hex(),
+        }
+        self.server.ledger.append(record)  # type: ignore[attr-defined]
+
+        if service == "http" and raw:
+            try:
+                sock.sendall(
+                    b"HTTP/1.1 401 Unauthorized\r\n"
+                    b"Server: nginx\r\n"
+                    b"WWW-Authenticate: Basic realm=\"admin\"\r\n"
+                    b"Content-Length: 0\r\nConnection: close\r\n\r\n"
+                )
+            except OSError:
+                pass
+        # No command loop. No shell. The connection ends here, by design.
+
+
+class Mirror(socketserver.ThreadingTCPServer):
+    allow_reuse_address = True
+    daemon_threads = True
+
+    def __init__(self, address, ledger: Ledger, service: str, window: float):
+        super().__init__(address, MirrorHandler)
+        self.ledger = ledger
+        self.service = service
+        self.port = address[1]
+        self.window = window
+
+
+def report(path: str) -> int:
+    if not os.path.exists(path):
+        print(f"no log at {path}")
+        return 1
+    by_peer: dict[str, list[dict]] = {}
+    with open(path, encoding="utf-8") as fh:
+        for line in fh:
+            if line.strip():
+                record = json.loads(line)
+                by_peer.setdefault(record["peer"], []).append(record)
+
+    print(f"{len(by_peer)} peers, {sum(len(v) for v in by_peer.values())} connections\n")
+    for peer, records in sorted(by_peer.items(), key=lambda kv: -len(kv[1])):
+        print(f"{peer}  {len(records)} connection(s)")
+        for r in records:
+            said = r["banner"] or r["preview"] or "(said nothing)"
+            print(f"  {r['ts']}  :{r['port']:<5} {r['service']:<7} "
+                  f"{r['tool']:<32} {said}")
+        print()
+
+    ok, problems = verify(path)
+    print("chain intact" if ok else "CHAIN BROKEN")
+    for p in problems:
+        print("  ", p)
+    return 0
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description=__doc__)
+    ap.add_argument("--bind", default="127.0.0.1")
+    ap.add_argument("--ports", default=",".join(str(p) for p in DEFAULT_PORTS))
+    ap.add_argument("--log", default="mirror.jsonl")
+    ap.add_argument("--window", type=float, default=2.0,
+                    help="seconds to hold a connection open (default 2)")
+    ap.add_argument("--report", action="store_true")
+    ap.add_argument("--verify", action="store_true")
+    args = ap.parse_args()
+
+    if args.report:
+        return report(args.log)
+    if args.verify:
+        ok, problems = verify(args.log)
+        print("chain intact" if ok else "CHAIN BROKEN")
+        for p in problems:
+            print("  ", p)
+        return 0 if ok else 1
+
+    wanted: list[tuple[int, str]] = []
+    for item in args.ports.split(","):
+        item = item.strip()
+        if not item:
+            continue
+        port_text, _, service = item.partition(":")
+        try:
+            port = int(port_text)
+        except ValueError:
+            print(f"not a port: {item}")
+            continue
+        service = service or SERVICE_BY_PORT.get(port, "unknown")
+        if service not in GREETINGS:
+            # Same failure as the port/service bug: it would listen, capture
+            # nothing, and look like it was working.
+            print(f"warning: {port} has no known service; it will greet like "
+                  f"nothing and capture only raw bytes")
+        wanted.append((port, service))
+    if args.bind not in ("127.0.0.1", "localhost", "::1"):
+        print("warning: this is a honeypot on a routable address.")
+        print("         it will be found. before you run it:")
+        print("         - put the logging and the retention period in the banner,")
+        print("           so the record is a disclosed record")
+        print("         - check you are allowed to keep what it collects, and for")
+        print("           how long, in the jurisdiction the host sits in")
+        print("         - keep it off any network with other people's devices on it\n")
+
+    ledger = Ledger(args.log)
+    servers = []
+    for port, service in wanted:
+        try:
+            servers.append(Mirror((args.bind, port), ledger, service, args.window))
+        except OSError as exc:
+            print(f"cannot listen on {args.bind}:{port} ({exc}); skipping")
+
+    if not servers:
+        print("nothing to listen on")
+        return 1
+
+    for server in servers:
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+    listening = ",".join(f"{port}/{service}" for port, service in wanted)
+    print(f"mirror on {args.bind}:{listening}  -> {args.log}")
+    print("nothing is executed, authenticated, or connected back. ctrl-c to stop.")
+    try:
+        while True:
+            time.sleep(1)
+    except KeyboardInterrupt:
+        print("\nclosing")
+    finally:
+        for server in servers:
+            server.shutdown()
+            server.server_close()
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

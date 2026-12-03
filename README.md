@@ -33,9 +33,10 @@ unimpressed by tiny type. The measurement settled that argument quickly.
 
 The useful seam is between what a client claims and what it actually requests.
 The project makes some extraction paths expensive or misleading, then measures
-what happened from ordinary requests to this server. It does not go rummaging
-around on a visitor’s device. No mouse surveillance, process lists, port scans,
-or other “while we’re here…” extras.
+what happened from ordinary requests to this server. It does not rummage around
+on a visitor’s device: no visitor process lists, EDR telemetry, port scans, or
+other “while we’re here…” extras. The limits of the request-side signals are
+documented in [`docs/the-line.md`](docs/the-line.md).
 
 ## Measured, not asserted
 
@@ -54,7 +55,7 @@ local route work; it does not pretend to test actual browser pointer behavior.
 ## The scoreboard
 
 | # | Trap | Defeats | Loses to | Verdict |
-|---|------|---------|----------|---------|
+|---|---|---|---|---|
 | 1 | 1px font | human readers | every parser | **fails** |
 | 2 | text as pixels | text extractors | OCR, vision models | works, costly |
 | 3 | `display:none` honeypot | naive DOM scrapers | headless browsers | works, cheap |
@@ -127,6 +128,21 @@ The line is straightforward: **did the client send it to you, or did you go
 and get it?** A user agent is sent. A canvas hash is taken. This project stays
 on the request side.
 
+## Process, EDR, and exit paths: map without touching
+
+The server cannot see a visitor’s child processes, EDR events, or process exits
+from an HTTP request. A connection reset says only that the connection ended
+that way from this server’s perspective; it does not identify a process or
+explain why it stopped.
+
+For the operator’s own authorized systems, the repo now documents how to map
+existing process-lineage sources, EDR coverage and retention, and the difference
+between process, service/workflow, and connection exits—without collecting new
+telemetry, querying an EDR, running endpoint commands, scanning, exporting logs,
+or changing controls. The guide is deliberately documentation-only:
+[`docs/process-edr-exits-map.md`](docs/process-edr-exits-map.md). It adds no
+collection source and sends no host telemetry to this repo.
+
 ## Other experiments in the repo
 
 - **`/hold` and the bounded tarpit:** request order, timing, and exits, recorded
@@ -158,11 +174,11 @@ bill:
 - Endless pagination spends crawl budget you may want for useful pages.
 
 A legitimate reader should not be taxed for the punchline. The walls state their
-size and offer summaries; the logging is disclosed; all signals are request-side;
-and there is no active recon, hack-back, or payload aimed at a visitor’s
-machine. The seven operating constraints and their enforcement are recorded in
-[`docs/constraints.md`](docs/constraints.md), with testable checks in
-`tests/test_constraints.py`.
+size and offer summaries; the logging is disclosed; all visitor signals are
+request-side; and there is no active recon, hack-back, or payload aimed at a
+visitor’s machine. The seven operating constraints and their enforcement are
+recorded in [`docs/constraints.md`](docs/constraints.md), with testable checks
+in `tests/test_constraints.py`.
 
 ## Layout
 
@@ -177,6 +193,8 @@ machine. The seven operating constraints and their enforcement are recorded in
 - `schemas.py` — decoy API/database schema
 - `site/` — shop and static pages
 - `site/traps/` — eleven isolated trap pages
+- `docs/process-edr-exits-map.md` — documentation-only map for authorized,
+  operator-owned process/EDR sources and exit meanings
 - `tests/` — 200 tests covering properties, boundaries, reports, and smoke paths
 - `docs/` — design boundaries, economics, signal map, constraints, and operating
   guidance

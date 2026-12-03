@@ -29,6 +29,7 @@ MAX_HOLDS = 20         # tarpit holds kept per client
 MAX_OUTCOMES = 20      # post-hold outcomes kept per client
 MAX_TOKENS = 20        # canary slugs echoed, kept per client
 MAX_CLIENTS = 64       # families remembered at once
+MAX_GAPS = 50          # inter-arrival gaps kept for the jitter profile
 
 
 class SessionLog:
@@ -41,7 +42,7 @@ class SessionLog:
     def _client(self, family: str) -> dict:
         client = self._clients.setdefault(family, {
             "sequence": [], "holds": [], "outcomes": [], "tokens": [],
-            "pending_hold": None, "first": None, "last": None,
+            "pending_hold": None, "first": None, "last": None, "gaps": [],
         })
         while len(self._clients) > MAX_CLIENTS:
             self._clients.pop(next(iter(self._clients)))
@@ -75,6 +76,9 @@ class SessionLog:
             del client["sequence"][:-MAX_SEQUENCE]
             if client["first"] is None:
                 client["first"] = at
+            if client["last"] is not None:
+                client["gaps"].append(round(at - client["last"], 3))
+                del client["gaps"][:-MAX_GAPS]
             client["last"] = at
 
     def note_hold(self, family: str, path: str, at: float, delay: float) -> None:
@@ -124,7 +128,8 @@ class SessionLog:
                 return {"requests_seen": 0, "span_s": None,
                         "path_sequence": [], "canary_tokens": [],
                         "tarpit_holds": [], "post_hold": [],
-                        "awaiting_return": False}
+                        "awaiting_return": False,
+                        "jitter": jitter_profile([])}
             return {
                 "requests_seen": len(client["sequence"]),
                 "span_s": (
@@ -137,4 +142,37 @@ class SessionLog:
                 "tarpit_holds": [dict(h) for h in client["holds"]],
                 "post_hold": [dict(o) for o in client["outcomes"]],
                 "awaiting_return": client["pending_hold"] is not None,
+                "jitter": jitter_profile(client["gaps"]),
             }
+
+
+def jitter_profile(gaps: list[float]) -> dict:
+    """Jitter: how much the pacing itself varies, from arrival times alone.
+
+    Metronomic gaps — a machine on a timer — have near-zero jitter.
+    Human pacing is irregular. And a profile that changes mid-session
+    (the second half's mean gap far from the first half's) is a client
+    adapting, or a different tool behind the same declared family.
+    All three are leads about tooling, never conclusions about a person.
+    """
+    if len(gaps) < 2:
+        return {"gaps_seen": len(gaps), "mean_gap_s": None,
+                "jitter_s": None, "gap_stdev_s": None,
+                "pacing": "insufficient_data", "changed_mid_session": False}
+    mean = sum(gaps) / len(gaps)
+    successive = [abs(b - a) for a, b in zip(gaps, gaps[1:])]
+    jitter = sum(successive) / len(successive) if successive else 0.0
+    variance = sum((g - mean) ** 2 for g in gaps) / len(gaps)
+    stdev = variance ** 0.5
+    half = len(gaps) // 2
+    first_mean = sum(gaps[:half]) / half if half else mean
+    second_mean = sum(gaps[half:]) / (len(gaps) - half) if len(gaps) > half else mean
+    changed = (
+        len(gaps) >= 6
+        and max(first_mean, second_mean) > 0
+        and abs(second_mean - first_mean) / max(first_mean, second_mean) > 0.5
+    )
+    pacing = "metronomic" if (mean == 0 or stdev / mean < 0.1) else "irregular"
+    return {"gaps_seen": len(gaps), "mean_gap_s": round(mean, 3),
+            "jitter_s": round(jitter, 3), "gap_stdev_s": round(stdev, 3),
+            "pacing": pacing, "changed_mid_session": changed}

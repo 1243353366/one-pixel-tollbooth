@@ -468,6 +468,31 @@ measured anywhere here is the arrival pacing of bytes a client sends to
 our own ports and prompts — pacing that classifies a bot's even rhythm
 against a person's irregular one, at our endpoint, and nowhere else.
 
+Watching it accumulate is `watcher.py` (0.14.0), and it collects
+nothing at all: it tails logs this repo already keeps — the mirror's
+hash-chained JSONL, verified before it is trusted, the server's access
+log, and operator snapshots of `/signal` and `/toll/report` — and it
+runs constantly in the background on stdlib Python, offline, with
+capped state. From arrival times it computes **jitter**: metronomic
+pacing is an automation lead, irregular pacing is human-like, and a
+jitter profile that changes mid-session is a client adapting or
+switching tools. It clusters sessions by the profile already collected
+and reports a cluster that returns on a schedule as recurring
+automation; it flags tooling changes with before and after values; and
+it names the repeated operational patterns — canary-touch order,
+retries, tarpit exits — with counts and first/last seen. Every one of
+those is a lead about origin and tooling, not an identity and not a
+verdict.
+
+The watcher's second section points the other way. The **self-audit**
+lists weaknesses in the tollbooth itself: our most-probed endpoints,
+any place the true price appeared or nearly did (a 200 on the last hold
+page gets flagged for the operator's eye), forged-canary and traversal
+attempts, state caps being approached, and any break in the mirror's
+chain — in which case the log's records are refused, not analysed. It
+is the checker idea applied to this repo: the findings are ours to fix,
+and they are the part of the report that matters most.
+
 ## The mirror: the reverse of a reverse shell
 
 The traps above are aimed at scrapers. A different adversary connects to a
@@ -593,6 +618,12 @@ session.py                 session sentinels: path order, tokens echoed and
                            tarpit exits, accrued per declared family, capped
 schemas.py                 a decoy API/DB schema: a detailed map of a system
                            that does not exist, canary-laced, capped
+watcher.py                 tails our own logs (chain verified first) and
+                           reports recurring automation, tooling changes,
+                           named patterns — and a self-audit of the
+                           tollbooth's own weaknesses (0.14.0)
+tests/test_watcher.py      the watcher: clusters, changes, patterns, and
+                           the self-audit pointed at us
 pyproject.toml             Python >= 3.11, no runtime dependencies, Pillow
                            as an optional tools extra
 Makefile                   make check runs the suite and the smoke run

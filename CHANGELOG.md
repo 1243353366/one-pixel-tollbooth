@@ -1,5 +1,51 @@
 # Changelog
 
+## 0.14.0 - 2026-12-03
+
+**The watcher: our own logs, analysed, pointed at both sides of the door.**
+
+No new collection in this release. Everything below is computed from
+logs and reports the repo already keeps.
+
+- **Jitter as behavioural telemetry (`session.py`).** Each session now
+  carries a jitter profile computed from request arrival times already
+  recorded: mean gap, mean absolute successive difference, gap stdev,
+  a pacing classification (metronomic = automation lead, irregular =
+  human-like), and a `changed_mid_session` flag when the second half's
+  pacing moves far from the first half's — a client adapting, or a
+  different tool behind the same declared family. Gaps capped at
+  `MAX_GAPS` (50) per client.
+- **`watcher.py`: a lightweight, always-on analyst.** Stdlib only, no
+  outbound connections, bounded state (`MAX_PEERS` 256, `MAX_CLUSTERS`
+  128, `MAX_PATTERNS` 64, `MAX_CHANGES`/`MAX_FINDINGS` 100). It tails
+  the mirror's JSONL and the server's access log incrementally, and
+  ingests operator snapshots of `/signal` and `/toll/report`. The
+  mirror chain is verified before any record is trusted — in watch
+  mode, before every cycle's tail — and a broken chain is a finding
+  whose records are refused, not analysed.
+- **Recurring automation, as leads.** Sessions cluster by the
+  request-side profile already collected (tool signature, first bytes,
+  declared OS hint, service). A cluster with three or more sightings is
+  reported as recurring; regular inter-arrival spacing marks it
+  `returns_on_schedule`. The report's first field is the attribution
+  ceiling: leads about origin and tooling, not identities, not
+  verdicts.
+- **Tooling changes, flagged.** A returning peer that changes its
+  declared tool or banner produces a change event with before/after
+  values and the time first seen.
+- **Named operational patterns.** Silent probes, RST drops, full-window
+  holds, port sweeps, tooling changes, forged canary attempts, decoy
+  schema users, tarpit retries, metronomic pacing, mid-session pacing
+  changes, traversal attempts — each with a count and first/last seen.
+- **Self-audit, pointed at us.** Most-probed paths and ports; the true
+  price appearing in a snapshot (a finding — the reports should not
+  carry it); every 200 on the last hold page flagged for the operator's
+  eye (the access log has no user agent, so it is a lead, stated as
+  one); forged-canary attempts; session caps being approached; chain
+  breaks. Weaknesses in the tollbooth, listed for the operator to fix.
+
+177 tests, up from 162.
+
 ## 0.13.0 - 2026-12-03
 
 **The hold lives on our endpoint, and the map is a decoy.**

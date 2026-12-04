@@ -65,7 +65,11 @@ MAX_RECEIVE_BYTES = 65536
 # the port it listens on. Keying behaviour off the number meant SSH on 2222
 # sent no banner and captured nothing, which is a quiet way to learn nothing.
 SERVICE_BY_PORT = {22: "ssh", 23: "telnet", 3389: "rdp", 8080: "http", 80: "http",
-                   443: "http", 2222: "ssh", 2323: "telnet"}
+                   443: "http", 2222: "ssh", 2323: "telnet",
+                   # The wider mesh (0.19.0): more doors, same room —
+                   # greet, read what is volunteered, classify, close.
+                   21: "ftp", 25: "smtp", 110: "pop3", 143: "imap",
+                   3306: "mysql", 6379: "redis"}
 
 # Sent immediately on connect, because that is what the real service does.
 # The SSH greeting is deliberately generic; a distinctive one is a tell.
@@ -74,6 +78,14 @@ GREETINGS = {
     "telnet": b"\r\nUbuntu 24.04 LTS\r\nlogin: ",
     "rdp": bytes.fromhex("0300001300d00000123400021f080002000000"),
     "http": b"",
+    "ftp": b"220 (vsFTPd 3.0.5)\r\n",
+    "smtp": b"220 mail.example ESMTP Postfix (Ubuntu)\r\n",
+    "pop3": b"+OK Dovecot ready.\r\n",
+    "imap": b"* OK [CAPABILITY IMAP4rev1 SASL-IR] Dovecot ready.\r\n",
+    # A MySQL handshake packet (protocol 10, server 5.7.36), truncated
+    # the way a real one begins; the mirror never completes it.
+    "mysql": bytes.fromhex("4a0000010a352e372e333600"),
+    "redis": b"-NOAUTH Authentication required.\r\n",
 }
 
 # Their client software names itself in the first bytes. These are the tells.
@@ -104,7 +116,8 @@ TOOL_SIGNATURES: tuple[tuple[str, str], ...] = (
 )
 
 # Services whose first bytes are ASCII text worth quoting in a report.
-TEXT_SERVICES = ("ssh", "telnet", "http")
+TEXT_SERVICES = ("ssh", "telnet", "http", "ftp", "smtp", "pop3", "imap",
+                 "redis")
 
 
 def classify(text: str) -> str:

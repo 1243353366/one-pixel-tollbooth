@@ -19,12 +19,13 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 LOCAL = {"server", "probe", "consistency", "signals", "limits", "wall",
          "mirror", "correlate", "session", "wall2", "schemas", "watcher",
-         "honeyfiles", "linecheck"}
+         "honeyfiles", "linecheck", "ladder", "labyrinth", "honeytokens"}
 
 CORE_FILES = ["server.py", "probe.py", "consistency.py", "signals.py",
               "limits.py", "wall.py", "mirror.py", "correlate.py",
               "session.py", "wall2.py", "schemas.py", "watcher.py",
-              "honeyfiles.py", "linecheck.py",
+              "honeyfiles.py", "linecheck.py", "ladder.py",
+              "labyrinth.py", "honeytokens.py",
               "tests/test_traps.py", "tests/test_bounds.py",
               "tests/test_regression.py", "tests/test_oracle.py",
               "tests/test_pilot.py", "tests/test_smoke.py",
@@ -35,7 +36,7 @@ CORE_FILES = ["server.py", "probe.py", "consistency.py", "signals.py",
               "tests/test_schemas.py", "tests/test_watcher.py",
               "tests/test_honeyfiles.py", "tests/test_constraints.py",
               "tests/test_boundary.py", "tests/test_suggestions.py",
-              "tests/test_trap_followup.py"]
+              "tests/test_trap_followup.py", "tests/test_ante.py"]
 
 
 def imports_of(relpath: str) -> set[str]:

@@ -188,6 +188,11 @@ class Watcher:
         self._baselined: set[str] = set()
         self._quarantined: list[dict] = []
         self.retention_days = RETENTION_DAYS
+        self._ladder_snapshot: dict | None = None
+        self._drip_totals: dict = {}
+        self._labyrinth_total = 0
+        self._holds_served = 0
+        self._hold_seconds = 0.0
 
     # -- internal helpers -------------------------------------------------
 
@@ -214,6 +219,9 @@ class Watcher:
     def process_mirror_record(self, rec: dict) -> None:
         peer = rec.get("peer", "unknown")
         at = rec.get("ts")
+        if rec.get("held"):
+            self._holds_served += 1
+            self._hold_seconds += float(rec.get("held_s") or 0)
         tool = rec.get("tool", "unknown")
         banner = rec.get("banner") or rec.get("preview") or ""
         os_hint = (rec.get("os_hint") or {}).get("hint")
@@ -334,6 +342,14 @@ class Watcher:
                           f"{canary['forged']} forged canary token(s) were "
                           "presented; the checker rejected them, and the "
                           "attempts are the signal")
+        # The ante inputs (0.19.0): the ladder's own account of itself,
+        # plus what the drip and the labyrinth cost extractors.
+        if isinstance(report.get("ladder"), dict):
+            self._ladder_snapshot = report["ladder"]
+        if isinstance(report.get("drip"), dict):
+            self._drip_totals = report["drip"]
+        if isinstance(report.get("labyrinth"), dict):
+            self._labyrinth_total = report["labyrinth"].get("generated", 0)
 
     # -- incremental file tailing ------------------------------------------
 
@@ -478,6 +494,20 @@ class Watcher:
                 "chain_breaks": list(self.chain_breaks),
             },
             "quarantine": list(self._quarantined),
+            "ante": {
+                "note": "the graduated ladder, accounted: who is at "
+                        "which tier, for exactly which behaviours, "
+                        "when it decays, and what the friction cost "
+                        "extractors in aggregate",
+                "ladder": self._ladder_snapshot,
+                "extractor_time_consumed": {
+                    "mirror_holds_served": self._holds_served,
+                    "mirror_hold_seconds": round(self._hold_seconds, 1),
+                    "drips_served": self._drip_totals.get("served", 0),
+                    "drip_bytes": self._drip_totals.get("bytes", 0),
+                    "labyrinth_pages_generated": self._labyrinth_total,
+                },
+            },
             "retention": {
                 "days": self.retention_days,
                 "note": "logs older than the window are the operator's "

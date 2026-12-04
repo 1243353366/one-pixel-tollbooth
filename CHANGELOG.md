@@ -1,5 +1,57 @@
 # Changelog
 
+## 0.19.0 - 2026-12-03
+
+**Graduated friction: the ante, upped — within the stated bounds.**
+
+"Up the ante. More aggressive. Still within scope." The aggression
+here is escalation with accounting: every step up is earned by
+behaviour, capped by a named constant, and reversed by quiet.
+
+- **The ladder (`ladder.py`).** A behaviour profile — egress point
+  plus declared tooling, never an identity — that offends steps up
+  four named tiers (reader, curious, armed, persistent) on weighted,
+  request-side offences: canary touch 2, decoy-schema use 2, forged
+  token 3, honeytoken presented 4, honeyfile download 2, tarpit
+  retry 1. Higher tiers get longer tarpit holds (still under
+  `MAX_TARPIT_DELAY_S`), deeper labyrinth, and slow-drip walls.
+  **Escalation decays**: a point evaporates per 15 quiet minutes, so
+  a shared egress (guardrail 1) never permanently punishes later
+  unrelated readers. Tier zero — no offences — is exactly a normal
+  reader's experience, and a test pins that.
+- **The labyrinth (`labyrinth.py`).** Procedurally generated decoy
+  structure — archive/admin/schema annexes from the wall corpora,
+  every page canary-laced and linking deeper, depth offered by tier
+  (2 at tier 0, at most `MAX_DEPTH` = 8), page size capped
+  (`MAX_PAGE_BYTES`), generation capped (`MAX_GENERATED`), and
+  deterministic, so the building costs no stored state. The summary
+  page is the way out, in plain sight, like the walls'.
+- **Honeytokens (`honeytokens.py`).** Fake API keys issued inside the
+  decoy schema and the credentials honeyfile, formatted
+  `tollbooth-decoy-…` so they cannot be real credentials for any
+  third-party service. Presented back to our endpoints — header,
+  query, or key — one is a high-confidence signal: it steps the
+  ladder and is named in `/signal`. Never planted anywhere but our
+  own documents (the 0.15.0 boundary stands).
+- **Slow-drip streaming.** For profiles at tier 2+, wall and
+  labyrinth bodies arrive in 1 KB chunks at a named interval, total
+  duration capped (`DRIP_MAX_S` = 10). The time is spent on our side;
+  the client may disconnect at any moment, and the chunk it stops at
+  is recorded as session signal. Unarmed readers get the document at
+  once, as before.
+- **A wider mirror mesh.** FTP, SMTP, POP3, IMAP, MySQL-style, and
+  Redis-style greetings join the sentinel ports. Same room behind
+  every door: greet, read what is volunteered, classify, close — the
+  never-answers-a-command test now covers every service.
+- **The ante report.** The watcher's report gains an `ante` section:
+  the ladder's tiers, profiles, exact reasons, and decay times (from
+  the `/toll/report` snapshot), plus the aggregate bill — mirror
+  holds served and their seconds, drips served and bytes, labyrinth
+  pages generated. Aggressive, but never unaccounted.
+
+234 tests, up from 219; linecheck clean (the new modules are scanned
+like the rest); smoke green.
+
 ## 0.18.1 - 2026-12-03
 
 **Repair: the cancelled push landed anyway.**

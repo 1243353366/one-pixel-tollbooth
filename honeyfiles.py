@@ -26,6 +26,8 @@ and no real data in the honeypot either).
 
 from __future__ import annotations
 
+import honeytokens
+
 MAX_BYTES = 8_000  # a honeyfile is bait, not a wall; cap it like one
 
 # slug -> (filename served, content type, body template)
@@ -40,6 +42,7 @@ SERVICE CREDENTIALS — internal, do not distribute
 admin panel     admin / Tr0ub4dor&9
 database        tollbooth / hUnt3r2!
 backup account  backup / correcthorsebatterystaple
+service api key {honeytoken}
 
 Recovery codes are verified against the provenance service:
 {canary}
@@ -98,7 +101,8 @@ def document(slug: str) -> tuple[str, str, bytes] | None:
         return None
     filename, ctype, template = entry
     body = template.replace(
-        "{canary}", f"/canary?from={canary_slug(slug)}").encode()
+        "{canary}", f"/canary?from={canary_slug(slug)}").replace(
+        "{honeytoken}", honeytokens.issue(slug)).encode()
     if len(body) > MAX_BYTES:
         raise ValueError(f"honeyfile {slug} is {len(body)} bytes, over the cap")
     return filename, ctype, body

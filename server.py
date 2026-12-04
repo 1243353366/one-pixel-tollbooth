@@ -41,6 +41,9 @@ from urllib.parse import parse_qs, urlparse
 import consistency
 import correlate
 import honeyfiles
+import honeytokens
+import labyrinth
+import ladder as ladder_mod
 import limits
 import schemas
 import session
@@ -107,6 +110,15 @@ MAX_CANARY_TOKENS = 1000     # distinct tokens remembered for replay dedupe
 MAX_TALLY_PATHS = 200        # distinct 402 paths kept per family
 MAX_HOLD_STEPS = 200         # hold steps kept per client profile
 MAX_TARPIT_DELAY_S = 5.0     # one held request never costs more than this
+
+# Slow-drip streaming for canary-armed, high-tier clients (0.19.0):
+# the wall arrives in small chunks over a bounded total duration.
+# The time is spent on our side of the connection; the client may
+# disconnect at any moment, and where it stops is session signal.
+DRIP_CHUNK_BYTES = 1024
+DRIP_INTERVAL_S = 0.25
+DRIP_MAX_S = 10.0
+DRIP_MIN_TIER = 2
 MAX_TARPIT_SESSIONS = 4      # held connections at once; the 5th is not held
 MAX_TARPIT_CLIENTS = 64      # distinct clients remembered as canary-armed
 
@@ -273,6 +285,7 @@ def blank_signal() -> dict:
         "hold": [],
         "cookies": {"offered": 0, "returned": 0},
         "conditional": 0,
+        "honeytoken": None,
         "meta": {},
     }
 
@@ -328,6 +341,25 @@ class Tollbooth(BaseHTTPRequestHandler):
         keyed = self.server.keyring.lookup(presented)  # type: ignore[attr-defined]
         self._tier = keyed or self.server.anonymous  # type: ignore[attr-defined]
         self._who = presented if keyed else "ip:" + str(self.client_address[0])
+
+        # Honeytoken check: did this request present a credential we
+        # issued inside our own decoy material? It is valid nowhere
+        # else, so presenting it here is a high-confidence signal —
+        # and checking it is reading what the client sent us.
+        if mutating:
+            presented_text = " ".join((
+                self.path,
+                self.headers.get("Authorization", ""),
+                self.headers.get("X-Api-Key", ""),
+            ))
+            label = honeytokens.recognize(presented_text)
+            if label is not None:
+                self.server.ladder.note(  # type: ignore[attr-defined]
+                    self._who, "honeytoken_presented")
+                with self.server.lock:  # type: ignore[attr-defined]
+                    sig = self.server.signals.setdefault(  # type: ignore[attr-defined]
+                        self.family, blank_signal())
+                    sig["honeytoken"] = label
         with self.server.lock:  # type: ignore[attr-defined]
             sig = self.server.signals.setdefault(  # type: ignore[attr-defined]
                 self.family, blank_signal()
@@ -381,6 +413,9 @@ class Tollbooth(BaseHTTPRequestHandler):
                                  status=404)
                 return
             filename, ctype, body = found
+            if mutating:
+                self.server.ladder.note(  # type: ignore[attr-defined]
+                    self._who, "honeyfile_download")
             self.extra_headers["Content-Disposition"] = (
                 f'attachment; filename="{filename}"')
             self.serve_bytes(body, ctype)
@@ -397,6 +432,8 @@ class Tollbooth(BaseHTTPRequestHandler):
         if path.startswith("/api/"):
             if self.command != "HEAD":
                 self.note(self.family, path)
+                self.server.ladder.note(  # type: ignore[attr-defined]
+                    self._who, "decoy_schema")
             self.serve_bytes(b"not found\n", "text/plain; charset=utf-8",
                              status=404)
             return
@@ -468,9 +505,35 @@ class Tollbooth(BaseHTTPRequestHandler):
                 self.serve_bytes(wall.summary().encode())
                 return
             if "wall_pass=1" in self.headers.get("Cookie", ""):
-                self.serve_bytes(wall.document().encode())
+                body = wall.document().encode()
+                if self.server.ladder.tier(self._who) >= DRIP_MIN_TIER:  # type: ignore[attr-defined]
+                    self.serve_drip(body)
+                else:
+                    self.serve_bytes(body)
                 return
             self.serve_bytes(wall.gate().encode())
+            return
+
+        # The labyrinth: generated decoy structure, canary-laced,
+        # depth offered according to the visitor's ladder tier. The
+        # summary is the way out and stays free, like the walls'.
+        if path == "/labyrinth/summary":
+            self.serve_bytes(labyrinth.summary())
+            return
+        if path.startswith("/labyrinth/"):
+            with self.server.lock:  # type: ignore[attr-defined]
+                generated = self.server.labyrinth_generated  # type: ignore[attr-defined]
+                if mutating:
+                    self.server.labyrinth_generated = generated + 1  # type: ignore[attr-defined]
+            token = issue_token("labyrinth", self.family,
+                                self.server.canary_secret)  # type: ignore[attr-defined]
+            status, body = labyrinth.page(
+                path, f"/c/{token}",
+                self.server.ladder.tier(self._who), generated)  # type: ignore[attr-defined]
+            if self.server.ladder.tier(self._who) >= DRIP_MIN_TIER:  # type: ignore[attr-defined]
+                self.serve_drip(body, status=status)
+            else:
+                self.serve_bytes(body, status=status)
             return
 
         # The second wall. A different corpus (the waterworks code, not
@@ -482,7 +545,11 @@ class Tollbooth(BaseHTTPRequestHandler):
                 self.serve_bytes(wall2.summary().encode())
                 return
             if "wall2_pass=1" in self.headers.get("Cookie", ""):
-                self.serve_bytes(wall2.document().encode())
+                body = wall2.document().encode()
+                if self.server.ladder.tier(self._who) >= DRIP_MIN_TIER:  # type: ignore[attr-defined]
+                    self.serve_drip(body)
+                else:
+                    self.serve_bytes(body)
                 return
             self.serve_bytes(wall2.gate().encode())
             return
@@ -555,12 +622,22 @@ class Tollbooth(BaseHTTPRequestHandler):
         given, and at most MAX_TARPIT_SESSIONS holds run at once — a
         client arriving while the tarpit is full is charged, not queued.
         """
-        delay = min(self.server.tarpit, MAX_TARPIT_DELAY_S)  # type: ignore[attr-defined]
+        # The ladder lengthens the hold for worse profiles — still
+        # under the same named ceiling. Tier 0 is never held longer
+        # than the base delay, and the base delay is the operator's.
+        tier_now = self.server.ladder.tier(self._who)  # type: ignore[attr-defined]
+        delay = min(MAX_TARPIT_DELAY_S,
+                    self.server.tarpit + tier_now)  # type: ignore[attr-defined]
         if not delay:
             return False
         with self.server.lock:  # type: ignore[attr-defined]
             if self._who not in self.server.tarpit_armed:  # type: ignore[attr-defined]
                 return False
+            holds = self.server.tarpit_holds  # type: ignore[attr-defined]
+            holds[self._who] = holds.get(self._who, 0) + 1
+            repeat = holds[self._who] > 1
+        if repeat:
+            self.server.ladder.note(self._who, "tarpit_retry")  # type: ignore[attr-defined]
         if not self.server.tarpit_slots.acquire(blocking=False):  # type: ignore[attr-defined]
             return False
         try:
@@ -588,8 +665,12 @@ class Tollbooth(BaseHTTPRequestHandler):
         if info is None:
             if self.command != "HEAD":
                 self.bump("forged")
+                self.server.ladder.note(  # type: ignore[attr-defined]
+                    self._who, "forged_token")
             self.serve_bytes(b"not found\n", "text/plain; charset=utf-8", status=404)
             return
+        if self.command != "HEAD":
+            self.server.ladder.note(self._who, "canary_touch")  # type: ignore[attr-defined]
 
         now = time.time()
         with self.server.lock:  # type: ignore[attr-defined]
@@ -697,6 +778,11 @@ class Tollbooth(BaseHTTPRequestHandler):
             },
             "stored": ["slug", "family", "timestamp", "dwell"],
             "not_stored": ["ip", "cookie", "fingerprint", "referer", "path beyond the token"],
+            # The ladder, for the watcher's ante report (0.19.0).
+            "ladder": self.server.ladder.report(),  # type: ignore[attr-defined]
+            "drip": {"served": self.server.drips,  # type: ignore[attr-defined]
+                     "bytes": self.server.drip_bytes},  # type: ignore[attr-defined]
+            "labyrinth": {"generated": self.server.labyrinth_generated},  # type: ignore[attr-defined]
         }
 
     @staticmethod
@@ -729,6 +815,7 @@ class Tollbooth(BaseHTTPRequestHandler):
                 "asked_for_robots": "/robots.txt" in paths,
                 "followed_hidden_link": any(p.startswith(("/c/", "/canary")) for p in paths),
                 "ignored_robots": "/archive" in paths,
+                "honeytoken_presented": sig.get("honeytoken"),
                 "header_signatures": sig["headers"],
                 "median_gap_s": sorted(gaps)[len(gaps) // 2] if gaps else None,
                 "cadence": {
@@ -917,6 +1004,53 @@ class Tollbooth(BaseHTTPRequestHandler):
         if self.command != "HEAD":
             self.wfile.write(body)
 
+    def serve_drip(self, body: bytes,
+                   ctype: str = "text/html; charset=utf-8",
+                   status: int = 200) -> None:
+        """Slow-drip a body to a high-tier profile (0.19.0).
+
+        Small chunks, a named interval, a named total ceiling. The
+        time is spent on our side of the connection; the client can
+        disconnect at any moment, and the chunk it stops at is
+        recorded as session signal. Unarmed readers never see this
+        path — they get serve_bytes and the whole document at once.
+        """
+        if status < 400:
+            allowed, retry, _, _ = self.server.limiter.take(  # type: ignore[attr-defined]
+                self.who, self.tier, len(body))
+            if not allowed:
+                self.too_many(retry)
+                return
+        self.send_response(status)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.end_headers()
+        if self.command == "HEAD":
+            return
+        interval = max(0.0, float(getattr(self.server, "drip_interval",  # type: ignore[attr-defined]
+                                          DRIP_INTERVAL_S)))
+        max_chunks = int(DRIP_MAX_S / interval) if interval > 0 else len(body)
+        sent = 0
+        chunks = 0
+        try:
+            while sent < len(body) and chunks <= max_chunks:
+                chunk = body[sent:sent + DRIP_CHUNK_BYTES]
+                self.wfile.write(chunk)
+                self.wfile.flush()
+                sent += len(chunk)
+                chunks += 1
+                if sent < len(body) and interval:
+                    time.sleep(interval)
+        except (BrokenPipeError, ConnectionResetError):
+            # It left mid-drip. Where it stopped is the signal.
+            self.server.sessions.note_exit(  # type: ignore[attr-defined]
+                self.family, f"drip_exit@{chunks}", time.time())
+            return
+        with self.server.lock:  # type: ignore[attr-defined]
+            self.server.drips += 1  # type: ignore[attr-defined]
+            self.server.drip_bytes += sent  # type: ignore[attr-defined]
+
     def serve_static(self, path: str) -> None:
         if path.endswith("/"):
             # A directory URL names its index. Only "/" used to get one, so
@@ -968,6 +1102,14 @@ def make_server(
     httpd.limiter = limits.Limiter()
     httpd.clusters = correlate.Clusterer()  # type: ignore[attr-defined]
     httpd.sessions = session.SessionLog()  # type: ignore[attr-defined]
+    # The graduated ladder (0.19.0): escalation state, bounded and
+    # decaying, keyed by limiter identity — behaviour, not identity.
+    httpd.ladder = ladder_mod.Ladder()  # type: ignore[attr-defined]
+    httpd.labyrinth_generated = 0  # type: ignore[attr-defined]
+    httpd.tarpit_holds = {}  # type: ignore[attr-defined]
+    httpd.drips = 0  # type: ignore[attr-defined]
+    httpd.drip_bytes = 0  # type: ignore[attr-defined]
+    httpd.drip_interval = DRIP_INTERVAL_S  # type: ignore[attr-defined]
     httpd.anonymous = anonymous or limits.TIERS["anonymous"]  # type: ignore[attr-defined]
     # A 547 KB document served by an uncapped thread pool is a denial of service
     # aimed at the operator. The cap is the operator's half of the economics.

@@ -41,7 +41,8 @@ import sys
 SERVER_MODULES = ("server.py", "mirror.py", "watcher.py", "session.py",
                   "schemas.py", "honeyfiles.py", "wall.py", "wall2.py",
                   "limits.py", "consistency.py", "correlate.py",
-                  "signals.py")
+                  "signals.py", "ladder.py", "labyrinth.py",
+                  "honeytokens.py")
 ANALYSED = SERVER_MODULES + ("probe.py", "linecheck.py")
 
 # Named, reasoned exceptions. Anything not listed here fails.

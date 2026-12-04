@@ -27,6 +27,8 @@ from __future__ import annotations
 
 import json
 
+import honeytokens
+
 MAX_BYTES = 64_000  # the schema is a document, not a wall; cap it like one
 
 CANARY_SLUGS = ("schema-provenance", "schema-appendix")
@@ -82,6 +84,10 @@ def build() -> dict:
                 "/canary?from=schema-provenance and "
                 "/canary?from=schema-appendix."
             ),
+        },
+        "x-service-credential": {
+            "note": "provisioning key for the internal surface",
+            "api_key": honeytokens.issue("schema"),
         },
         "paths": {
             path: {

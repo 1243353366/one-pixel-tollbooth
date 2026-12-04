@@ -21,7 +21,7 @@ python3 -m unittest discover -s tests
 make check                 # suite plus a standalone smoke run
 ```
 
-**Eleven traps. 219 tests.** Runtime is Python’s standard library; Pillow is
+**Eleven traps. 234 tests.** Runtime is Python’s standard library; Pillow is
 optional and only used by the price-image tool. Python ≥ 3.11 and that dependency
 claim are declared in `pyproject.toml` and checked by `tests/test_dependencies.py`.
 
@@ -178,6 +178,23 @@ collection source and sends no host telemetry to this repo.
   host: preserve and move for human review, never automated deletion.
 - **Mirror:** listens like a few familiar services, records the first bytes,
   and closes. No shell, command loop, authentication, or connection back.
+  The mesh widened (0.19.0): FTP, SMTP, POP3, IMAP, MySQL-style, and
+  Redis-style greetings join SSH, Telnet, RDP, and HTTP — same room
+  behind every door.
+- **The ladder (0.19.0):** friction graduates. A behaviour profile that
+  keeps offending — canary touches, decoy-schema use, forged tokens,
+  honeytokens presented back — steps up named tiers: longer holds
+  (under the same ceilings), deeper labyrinth, slow-drip walls. It
+  decays automatically while a profile is quiet, so a shared egress is
+  never a life sentence. Tier zero is a normal reader's experience.
+- **The labyrinth (0.19.0):** generated decoy structure — archive,
+  admin, schema annexes built from the wall corpora, canary-laced,
+  depth and size under named caps, deterministic so it costs no
+  stored state. Its summary is the way out, in plain sight.
+- **Honeytokens (0.19.0):** fake API keys issued inside the decoy
+  schema and honeyfiles, formatted `tollbooth-decoy-…` so they cannot
+  be real credentials anywhere else. Presented back to our endpoints,
+  one is a high-confidence signal.
 
 ## Friction, honestly
 
@@ -209,6 +226,8 @@ in `tests/test_constraints.py`.
 - `wall.py`, `wall2.py` — generated walls and audits
 - `watcher.py`, `mirror.py`, `honeyfiles.py` — watcher, listeners, and local
   honeyfiles/quarantine
+- `ladder.py`, `labyrinth.py`, `honeytokens.py` — graduated friction,
+  generated decoy structure, decoy credentials (0.19.0)
 - `linecheck.py` — the line, checked mechanically: scans this repo's own
   code for the forbidden side (external URLs, outbound calls, execution
   of input, unbounded delays) and flags untested public functions
@@ -219,7 +238,7 @@ in `tests/test_constraints.py`.
   operator-owned endpoint; no visitor-side scans
 - `docs/process-edr-exits-map.md` — documentation-only map for authorized,
   operator-owned process/EDR sources and exit meanings
-- `tests/` — 219 tests covering properties, boundaries, reports, and smoke paths
+- `tests/` — 234 tests covering properties, boundaries, reports, and smoke paths
 - `docs/` — design boundaries, economics, signal map, constraints, and operating
   guidance
 - `Makefile` — `make check` runs the full suite and smoke run
